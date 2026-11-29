@@ -17,9 +17,20 @@
 namespace vcml {
 namespace debugging {
 
+struct gdbregister {
+    string name;
+    string type;
+
+    // "name" or "name:type"
+    gdbregister(const char* spec);
+
+    string type_of(const cpureg& reg) const;
+};
+
 struct gdbfeature {
     const char* name;
-    vector<string> registers;
+    const char* group;
+    vector<gdbregister> registers;
 
     bool collect_regs(const target& t, vector<const cpureg*>& regs) const;
     bool collect_regs(const target& t, vector<const cpureg*>& regs,
@@ -27,6 +38,9 @@ struct gdbfeature {
 
     bool supported(const target& t) const;
     bool supported(const target& t, vector<string>& missing) const;
+
+    const gdbregister& find_register(const string& name) const;
+    string group_of(const cpureg& reg) const;
 
     void write_xml(const target& t, ostream& os) const;
 };

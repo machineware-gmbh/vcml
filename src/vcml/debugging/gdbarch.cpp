@@ -16,17 +16,12 @@ namespace debugging {
 bool gdbfeature::collect_regs(const target& t, vector<const cpureg*>& regs,
                               vector<string>& missing) const {
     regs.clear();
-    missing = registers;
-
-    auto it = missing.begin();
-    while (it != missing.end()) {
-        const cpureg* r = t.find_cpureg(*it);
-        if (r != nullptr) {
-            it = missing.erase(it);
+    missing.clear();
+    for (const auto& reg : registers) {
+        if (const cpureg* r = t.find_cpureg(reg.name))
             regs.push_back(r);
-        } else {
-            it++;
-        }
+        else
+            missing.push_back(reg.name);
     }
 
     std::sort(regs.begin(), regs.end(),
@@ -37,7 +32,11 @@ bool gdbfeature::collect_regs(const target& t, vector<const cpureg*>& regs,
     return missing.empty();
 }
 
-static string write_vec_union(size_t vlen, ostream& os) {
+static string vec_union_type(size_t vlen) {
+    return mkstr("vector_union_%zu", vlen);
+}
+
+static void write_vec_union(size_t vlen, ostream& os) {
     struct vec_type_size {
         const char* gdb_type;
         const char* id;
@@ -59,8 +58,7 @@ static string write_vec_union(size_t vlen, ostream& os) {
         }
     }
 
-    string type = mkstr("vector_union_%zu", vlen);
-    os << "<union id=\"" << type << "\">" << std::endl;
+    os << "<union id=\"" << vec_union_type(vlen) << "\">" << std::endl;
 
     for (auto& vec : vec_lanes) {
         if (vec.size <= vlen) {
@@ -71,7 +69,37 @@ static string write_vec_union(size_t vlen, ostream& os) {
     }
 
     os << "</union>" << std::endl;
-    return type;
+}
+
+gdbregister::gdbregister(const char* spec): name(spec), type() {
+    size_t pos = name.find(':');
+    if (pos != string::npos) {
+        type = name.substr(pos + 1);
+        name.erase(pos);
+    }
+}
+
+string gdbregister::type_of(const cpureg& reg) const {
+    if (!type.empty())
+        return type;
+    if (reg.count > 1)
+        return vec_union_type(reg.total_width());
+    return "";
+}
+
+string gdbfeature::group_of(const cpureg& reg) const {
+    if (reg.count > 1)
+        return "vector";
+    return group;
+}
+
+const gdbregister& gdbfeature::find_register(const string& nm) const {
+    for (const auto& reg : registers) {
+        if (reg.name == nm)
+            return reg;
+    }
+
+    VCML_ERROR("register %s not found in feature %s", nm.c_str(), name);
 }
 
 void gdbfeature::write_xml(const target& t, ostream& os) const {
@@ -79,26 +107,26 @@ void gdbfeature::write_xml(const target& t, ostream& os) const {
     if (!collect_regs(t, cpuregs) || cpuregs.empty())
         return;
 
-    std::map<size_t, string> vtypes;
     os << "<feature name=\"" << name << "\">" << std::endl;
 
-    for (size_t i = 0; i < cpuregs.size(); i++) {
-        if (cpuregs[i]->count <= 1) {
-            os << "<reg name=\"" << cpuregs[i]->name << "\""
-               << " regnum=\"" << cpuregs[i]->regno << "\""
-               << " bitsize=\"" << cpuregs[i]->width() << "\" />" << std::endl;
-        } else {
-            size_t vlen = cpuregs[i]->total_width();
-            string& type = vtypes[vlen];
-            if (type.empty())
-                type = write_vec_union(vlen, os);
+    std::set<size_t> vlens;
+    for (const cpureg* reg : cpuregs) {
+        if (reg->count > 1 && vlens.insert(reg->total_width()).second)
+            write_vec_union(reg->total_width(), os);
 
-            os << "<reg name=\"" << cpuregs[i]->name << "\""
-               << " regnum=\"" << cpuregs[i]->regno << "\""
-               << " bitsize=\"" << cpuregs[i]->total_width() << "\""
-               << " group=\"vector\""
-               << " type=\"" << type << "\" />" << std::endl;
-        }
+        os << "<reg name=\"" << reg->name << "\""
+           << " regnum=\"" << reg->regno << "\""
+           << " bitsize=\"" << reg->total_width() << "\"";
+
+        string group = group_of(*reg);
+        if (!group.empty())
+            os << " group=\"" << group << "\"";
+
+        string type = find_register(reg->name).type_of(*reg);
+        if (!type.empty())
+            os << " type=\"" << type << "\"";
+
+        os << " />" << std::endl;
     }
 
     os << "</feature>" << std::endl;
@@ -163,53 +191,73 @@ const gdbarch gdbarch::AARCH64 = gdbarch(
     "aarch64", "aarch64", "none",
     {
         { "org.gnu.gdb.aarch64.core",
-          { "x0",  "x1",  "x2",  "x3",  "x4",  "x5",  "x6",  "x7",  "x8",
-            "x9",  "x10", "x11", "x12", "x13", "x14", "x15", "x16", "x17",
-            "x18", "x19", "x20", "x21", "x22", "x23", "x24", "x25", "x26",
-            "x27", "x28", "x29", "x30", "sp",  "pc",  "cpsr" } },
+          "general",
+          { "x0",  "x1",  "x2",  "x3",          "x4",          "x5",  "x6",
+            "x7",  "x8",  "x9",  "x10",         "x11",         "x12", "x13",
+            "x14", "x15", "x16", "x17",         "x18",         "x19", "x20",
+            "x21", "x22", "x23", "x24",         "x25",         "x26", "x27",
+            "x28", "x29", "x30", "sp:data_ptr", "pc:code_ptr", "cpsr" } },
         { "org.gnu.gdb.aarch64.fpu",
+          "float",
           { "v0",  "v1",  "v2",  "v3",  "v4",  "v5",   "v6",  "v7",  "v8",
             "v9",  "v10", "v11", "v12", "v13", "v14",  "v15", "v16", "v17",
             "v18", "v19", "v20", "v21", "v22", "v23",  "v24", "v25", "v26",
             "v27", "v28", "v29", "v30", "v31", "fpsr", "fpcr" } },
         { "org.gnu.gdb.aarch64.sve",
+          "vector",
           { "z0",  "z1",  "z2",  "z3",  "z4",  "z5",   "z6",  "z7",  "z8",
             "z9",  "z10", "z11", "z12", "z13", "z14",  "z15", "z16", "z17",
             "z18", "z19", "z20", "z21", "z22", "z23",  "z24", "z25", "z26",
             "z27", "z28", "z29", "z30", "z31", "p0",   "p1",  "p2",  "p3",
             "p4",  "p5",  "p6",  "p7",  "p8",  "p9",   "p10", "p11", "p12",
             "p13", "p14", "p15", "ffr", "vg",  "fpsr", "fpcr" } },
-        { "org.gnu.gdb.aarch64.pauth", { "pauth_dmask", "pauth_cmask" } },
+        { "org.gnu.gdb.aarch64.pauth",
+          "system",
+          { "pauth_dmask", "pauth_cmask" } },
     });
 
 const gdbarch gdbarch::ARM = gdbarch(
     "arm", "arm", "none",
     {
         { "org.gnu.gdb.arm.core",
-          { "r0", "r1", "r2", "r3", "r4", "r5", "r6", "r7", "r8", "r9", "r10",
-            "r11", "r12", "sp", "lr", "pc", "cpsr" } },
+          "general",
+          { "r0:uint32", "r1:uint32", "r2:uint32", "r3:uint32", "r4:uint32",
+            "r5:uint32", "r6:uint32", "r7:uint32", "r8:uint32", "r9:uint32",
+            "r10:uint32", "r11:uint32", "r12:uint32", "sp:data_ptr", "lr",
+            "pc:code_ptr", "cpsr" } },
         { "org.gnu.gdb.arm.m-profile",
+          "general",
           { "r0", "r1", "r2", "r3", "r4", "r5", "r6", "r7", "r8", "r9", "r10",
-            "r11", "r12", "sp", "lr", "pc", "xpsr" } },
+            "r11", "r12", "sp:data_ptr", "lr", "pc:code_ptr", "xpsr" } },
         { "org.gnu.gdb.arm.fpa",
-          { "f0", "f1", "f2", "f3", "f4", "f5", "f6", "f7", "fps" } },
+          "float",
+          { "f0:arm_fpa_ext", "f1:arm_fpa_ext", "f2:arm_fpa_ext",
+            "f3:arm_fpa_ext", "f4:arm_fpa_ext", "f5:arm_fpa_ext",
+            "f6:arm_fpa_ext", "f7:arm_fpa_ext", "fps" } },
         { "org.gnu.gdb.arm.vfp",
-          { "d0", "d1", "d2", "d3", "d4", "d5", "d6", "d7", "d8", "d9", "d10",
-            "d11", "d12", "d13", "d14", "d15", "fpscr" } },
+          "float",
+          { "d0:ieee_double", "d1:ieee_double", "d2:ieee_double",
+            "d3:ieee_double", "d4:ieee_double", "d5:ieee_double",
+            "d6:ieee_double", "d7:ieee_double", "d8:ieee_double",
+            "d9:ieee_double", "d10:ieee_double", "d11:ieee_double",
+            "d12:ieee_double", "d13:ieee_double", "d14:ieee_double",
+            "d15:ieee_double", "fpscr" } },
     });
 
 const gdbarch gdbarch::ARM_M = gdbarch(
     "arm-m", "arm", "none",
     {
         { "org.gnu.gdb.arm.m-profile",
+          "general",
           { "r0", "r1", "r2", "r3", "r4", "r5", "r6", "r7", "r8", "r9", "r10",
-            "r11", "r12", "sp", "lr", "pc", "xpsr" } },
+            "r11", "r12", "sp:data_ptr", "lr", "pc:code_ptr", "xpsr" } },
     });
 
 const gdbarch gdbarch::AVR = gdbarch(
     "avr", "avr", "none",
     {
         { "org.gnu.gdb.avr.core",
+          "general",
           { "r0",  "r1",  "r2",  "r3",  "r4",  "r5",   "r6",  "r7",  "r8",
             "r9",  "r10", "r11", "r12", "r13", "r14",  "r15", "r16", "r17",
             "r18", "r19", "r20", "r21", "r22", "r23",  "r24", "r25", "r26",
@@ -220,32 +268,43 @@ const gdbarch gdbarch::OR1K = gdbarch(
     "or1k", "or1k", "none",
     {
         { "org.gnu.gdb.or1k.group0",
-          { "r0",  "r1",  "r2",  "r3",  "r4",  "r5",  "r6",  "r7",  "r8",
-            "r9",  "r10", "r11", "r12", "r13", "r14", "r15", "r16", "r17",
-            "r18", "r19", "r20", "r21", "r22", "r23", "r24", "r25", "r26",
-            "r27", "r28", "r29", "r30", "r31", "ppc", "npc", "sr" } },
+          "general",
+          { "r0",  "r1:data_ptr", "r2:data_ptr",  "r3",           "r4",  "r5",
+            "r6",  "r7",          "r8",           "r9:code_ptr",  "r10", "r11",
+            "r12", "r13",         "r14",          "r15",          "r16", "r17",
+            "r18", "r19",         "r20",          "r21",          "r22", "r23",
+            "r24", "r25",         "r26",          "r27",          "r28", "r29",
+            "r30", "r31",         "ppc:code_ptr", "npc:code_ptr", "sr" } },
     });
 
 const gdbarch gdbarch::RISCV = gdbarch(
     "riscv", "riscv", "none",
     {
         { "org.gnu.gdb.riscv.cpu",
-          { "zero", "ra", "sp", "gp", "tp", "t0", "t1", "t2", "s0",
-            "s1",   "a0", "a1", "a2", "a3", "a4", "a5", "a6", "a7",
-            "s2",   "s3", "s4", "s5", "s6", "s7", "s8", "s9", "s10",
-            "s11",  "t3", "t4", "t5", "t6", "pc" } },
+          "general",
+          { "zero", "ra:code_ptr", "sp:data_ptr", "gp:data_ptr", "tp:data_ptr",
+            "t0",   "t1",          "t2",          "s0:data_ptr", "s1",
+            "a0",   "a1",          "a2",          "a3",          "a4",
+            "a5",   "a6",          "a7",          "s2",          "s3",
+            "s4",   "s5",          "s6",          "s7",          "s8",
+            "s9",   "s10",         "s11",         "t3",          "t4",
+            "t5",   "t6",          "pc:code_ptr" } },
         { "org.gnu.gdb.riscv.fpu",
-          { "ft0", "ft1", "ft2",  "ft3",  "ft4",    "ft5",  "ft6",
-            "ft7", "fs0", "fs1",  "fa0",  "fa1",    "fa2",  "fa3",
-            "fa4", "fa5", "fa6",  "fa7",  "fs2",    "fs3",  "fs4",
-            "fs5", "fs6", "fs7",  "fs8",  "fs9",    "fs10", "fs11",
-            "ft8", "ft9", "ft10", "ft11", "fflags", "frm",  "fcsr" } },
+          "float",
+          { "ft0:float",  "ft1:float",  "ft2:float",  "ft3:float", "ft4:float",
+            "ft5:float",  "ft6:float",  "ft7:float",  "fs0:float", "fs1:float",
+            "fa0:float",  "fa1:float",  "fa2:float",  "fa3:float", "fa4:float",
+            "fa5:float",  "fa6:float",  "fa7:float",  "fs2:float", "fs3:float",
+            "fs4:float",  "fs5:float",  "fs6:float",  "fs7:float", "fs8:float",
+            "fs9:float",  "fs10:float", "fs11:float", "ft8:float", "ft9:float",
+            "ft10:float", "ft11:float", "fflags",     "frm",       "fcsr" } },
         { "org.gnu.gdb.riscv.vector",
+          "vector",
           { "v0",  "v1",  "v2",  "v3",  "v4",  "v5",  "v6",  "v7",
             "v8",  "v9",  "v10", "v11", "v12", "v13", "v14", "v15",
             "v16", "v17", "v18", "v19", "v20", "v21", "v22", "v23",
             "v24", "v25", "v26", "v27", "v28", "v29", "v30", "v31" } },
-        { "org.gnu.gdb.riscv.virtual", { "priv" } },
+        { "org.gnu.gdb.riscv.virtual", "system", { "priv" } },
     });
 
 } // namespace debugging

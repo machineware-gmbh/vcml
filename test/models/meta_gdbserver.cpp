@@ -354,7 +354,8 @@ public:
             EXPECT_THAT(xml, HasSubstr("<architecture>riscv</architecture>"));
             EXPECT_THAT(xml, HasSubstr("org.gnu.gdb.riscv.cpu"));
             EXPECT_THAT(xml, HasSubstr("<reg name=\"pc\" regnum=\"32\" "
-                                       "bitsize=\"32\" />"));
+                                       "bitsize=\"32\" group=\"general\" "
+                                       "type=\"code_ptr\" />"));
 
             string part0 = rsp.command("qXfer:features:read:target.xml:0,10");
             string part1 = rsp.command("qXfer:features:read:target.xml:10,8");
