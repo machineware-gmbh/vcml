@@ -446,6 +446,17 @@ const gdbarch gdbarch::ARM_M = gdbarch(
             "r11", "r12", "sp:data_ptr", "lr", "pc:code_ptr",
             "xpsr:xpsr_flags" },
           ARM_M_PROFILE_TYPES },
+        { "org.gnu.gdb.arm.vfp",
+          "float",
+          { "d0:ieee_double", "d1:ieee_double", "d2:ieee_double",
+            "d3:ieee_double", "d4:ieee_double", "d5:ieee_double",
+            "d6:ieee_double", "d7:ieee_double", "d8:ieee_double",
+            "d9:ieee_double", "d10:ieee_double", "d11:ieee_double",
+            "d12:ieee_double", "d13:ieee_double", "d14:ieee_double",
+            "d15:ieee_double", "fpscr" } },
+        { "org.gnu.gdb.arm.m-system",
+          "system",
+          { "msp:data_ptr", "psp:data_ptr" } },
     });
 
 const gdbarch gdbarch::AVR = gdbarch(
