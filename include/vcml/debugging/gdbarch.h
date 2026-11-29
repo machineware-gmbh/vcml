@@ -21,7 +21,6 @@ struct gdbregister {
     string name;
     string type;
 
-    // "name" or "name:type"
     gdbregister(const char* spec);
 
     string type_of(const cpureg& reg) const;
@@ -31,6 +30,7 @@ struct gdbfeature {
     const char* name;
     const char* group;
     vector<gdbregister> registers;
+    const char* types = nullptr;
 
     bool collect_regs(const target& t, vector<const cpureg*>& regs) const;
     bool collect_regs(const target& t, vector<const cpureg*>& regs,

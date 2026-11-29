@@ -61,9 +61,54 @@ TEST(gdbfeature, write_xml_group_and_type) {
                                     "bitsize=\"32\" group=\"float\" />"));
 }
 
+TEST(gdbfeature, write_xml_types) {
+    gdb_target tgt("target");
+    gdbfeature feature{ "test.feature",
+                        "",
+                        { "r0:test_flags" },
+                        "<flags id=\"test_flags\" size=\"4\"/>" };
+
+    std::stringstream ss;
+    feature.write_xml(tgt, ss);
+    EXPECT_THAT(ss.str(), HasSubstr("<flags id=\"test_flags\" size=\"4\"/>"));
+    EXPECT_THAT(ss.str(), HasSubstr("<reg name=\"r0\" regnum=\"0\" "
+                                    "bitsize=\"32\" type=\"test_flags\" />"));
+    EXPECT_LT(ss.str().find("<flags"), ss.str().find("<reg"));
+}
+
+// every register type must be built into gdb or defined by its feature
+TEST(gdbarch, types_defined) {
+    const std::set<string> builtin = {
+        "int",      "float",       "int8",      "int16",       "int24",
+        "int32",    "int64",       "int128",    "uint8",       "uint16",
+        "uint24",   "uint32",      "uint64",    "uint128",     "code_ptr",
+        "data_ptr", "bfloat16",    "ieee_half", "ieee_single", "ieee_double",
+        "i387_ext", "arm_fpa_ext",
+    };
+
+    for (const gdbarch* arch :
+         { &gdbarch::AARCH64, &gdbarch::ARM, &gdbarch::ARM_M, &gdbarch::AVR,
+           &gdbarch::OR1K, &gdbarch::RISCV }) {
+        for (const gdbfeature& feature : arch->features) {
+            string types = feature.types ? feature.types : "";
+            for (const gdbregister& reg : feature.registers) {
+                if (reg.type.empty() || builtin.count(reg.type))
+                    continue;
+
+                string id = "id=\"" + reg.type + "\"";
+                EXPECT_NE(types.find(id), string::npos)
+                    << arch->name << " " << feature.name << " " << reg.name;
+            }
+        }
+    }
+}
+
 TEST(gdbfeature, missing) {
     gdb_target tgt("target");
-    gdbfeature feature{ "test.feature", "", { "r0", "d1:ieee_double" } };
+    gdbfeature feature{ "test.feature",
+                        "",
+                        { "r0", "d1:ieee_double" },
+                        "<flags id=\"unused\" size=\"4\"/>" };
 
     vector<string> missing;
     EXPECT_FALSE(feature.supported(tgt, missing));
