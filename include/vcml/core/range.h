@@ -20,70 +20,70 @@ struct range {
     u64 start;
     u64 end;
 
-    u64 length() const;
+    constexpr u64 length() const;
 
-    bool includes(const u64 addr) const;
-    bool includes(const range& other) const;
-    bool inside(const range& other) const;
-    bool overlaps(const range& other) const;
-    bool connects(const range& other) const;
+    constexpr bool includes(const u64 addr) const;
+    constexpr bool includes(const range& other) const;
+    constexpr bool inside(const range& other) const;
+    constexpr bool overlaps(const range& other) const;
+    constexpr bool connects(const range& other) const;
 
-    range intersect(const range& other) const;
+    constexpr range intersect(const range& other) const;
 
-    range();
-    range(u64 start, u64 end);
+    constexpr range();
+    constexpr range(u64 start, u64 end);
     range(const tlm_generic_payload& tx);
     range(const tlm_dmi& dmi);
 
-    bool operator==(const range& other) const;
-    bool operator!=(const range& other) const;
-    bool operator<(const range& other) const;
-    bool operator>(const range& other) const;
+    constexpr bool operator==(const range& other) const;
+    constexpr bool operator!=(const range& other) const;
+    constexpr bool operator<(const range& other) const;
+    constexpr bool operator>(const range& other) const;
 
-    range& operator+=(u64 offset);
-    range& operator-=(u64 offset);
+    constexpr range& operator+=(u64 offset);
+    constexpr range& operator-=(u64 offset);
 
-    range operator+(u64 offset) const;
-    range operator-(u64 offset) const;
+    constexpr range operator+(u64 offset) const;
+    constexpr range operator-(u64 offset) const;
 };
 
 VCML_TYPEINFO(range);
 
-inline u64 range::length() const {
+constexpr u64 range::length() const {
     return end - start + 1;
 }
 
-inline bool range::includes(const u64 addr) const {
+constexpr bool range::includes(const u64 addr) const {
     return addr >= start && addr <= end;
 }
 
-inline bool range::includes(const range& other) const {
+constexpr bool range::includes(const range& other) const {
     return includes(other.start) && includes(other.end);
 }
 
-inline bool range::inside(const range& other) const {
+constexpr bool range::inside(const range& other) const {
     return other.includes(*this);
 }
 
-inline bool range::overlaps(const range& other) const {
+constexpr bool range::overlaps(const range& other) const {
     return other.end >= start && other.start <= end;
 }
 
-inline bool range::connects(const range& other) const {
+constexpr bool range::connects(const range& other) const {
     return other.start == end + 1 || start == other.end + 1;
 }
 
-inline range range::intersect(const range& other) const {
+constexpr range range::intersect(const range& other) const {
     if (!overlaps(other))
         return range(0, 0);
     return range(max(start, other.start), min(end, other.end));
 }
 
-inline range::range(): start(0), end(0) {
+constexpr range::range(): start(0), end(0) {
     // nothing to do
 }
 
-inline range::range(u64 s, u64 e): start(s), end(e) {
+constexpr range::range(u64 s, u64 e): start(s), end(e) {
     VCML_ERROR_ON(e < s && s - e > 1, "invalid range: %016llx..%016llx", s, e);
 }
 
@@ -96,43 +96,43 @@ inline range::range(const tlm_dmi& dmi):
     start(dmi.get_start_address()), end(dmi.get_end_address()) {
 }
 
-inline bool range::operator==(const range& other) const {
+constexpr bool range::operator==(const range& other) const {
     return start == other.start && end == other.end;
 }
 
-inline bool range::operator!=(const range& other) const {
+constexpr bool range::operator!=(const range& other) const {
     return start != other.start || end != other.end;
 }
 
-inline bool range::operator<(const range& other) const {
+constexpr bool range::operator<(const range& other) const {
     return end < other.start;
 }
 
-inline bool range::operator>(const range& other) const {
+constexpr bool range::operator>(const range& other) const {
     return start > other.end;
 }
 
-inline range& range::operator+=(u64 offset) {
+constexpr range& range::operator+=(u64 offset) {
     VCML_ERROR_ON(end + offset < end, "range overflow");
     start += offset;
     end += offset;
     return *this;
 }
 
-inline range& range::operator-=(u64 offset) {
+constexpr range& range::operator-=(u64 offset) {
     VCML_ERROR_ON(offset > start, "range underflow");
     start -= offset;
     end -= offset;
     return *this;
 }
 
-inline range range::operator+(u64 offset) const {
+constexpr range range::operator+(u64 offset) const {
     range r(*this);
     r += offset;
     return r;
 }
 
-inline range range::operator-(u64 offset) const {
+constexpr range range::operator-(u64 offset) const {
     range r(*this);
     r -= offset;
     return r;

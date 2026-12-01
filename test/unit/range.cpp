@@ -204,7 +204,7 @@ TEST(range, limits) {
     EXPECT_EQ(a.length(), 0);
 
     vcml::range b(0, -1ll);
-    EXPECT_EQ(a.length(), 0);
+    EXPECT_EQ(b.length(), 0);
 
     vcml::range c(~0ull - 15, ~0ull);
     EXPECT_EQ(c.length(), 16);
