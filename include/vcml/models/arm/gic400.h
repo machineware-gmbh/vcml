@@ -171,6 +171,7 @@ public:
         void write_icactiver_spi(u32 value, size_t idx);
 
         u32 read_itargets_ppi(size_t idx);
+        void write_itargets_spi(u8 value, size_t idx);
 
         void write_icfgr(u32 value);
         void write_icfgr_spi(u32 value, size_t idx);

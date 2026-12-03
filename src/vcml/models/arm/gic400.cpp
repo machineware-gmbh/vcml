@@ -270,7 +270,7 @@ void gic400::distif::write_sspr(u32 value, size_t idx) {
     size_t irq = NPRV + idx * 32;
     for (size_t i = 0; i < 32; i++) {
         if (value & bit(i))
-            m_parent->set_irq_pending(irq + i, true, itargets_spi[i]);
+            m_parent->set_irq_pending(irq + i, true, gic400::ALL_CPU);
     }
 
     m_parent->update();
@@ -357,6 +357,11 @@ void gic400::distif::write_icactiver_spi(u32 val, size_t idx) {
 u32 gic400::distif::read_itargets_ppi(size_t idx) {
     // local cpu is always target for its own SGIs and PPIs
     return 0x01010101 << get_cpu(*this, "intt");
+}
+
+void gic400::distif::write_itargets_spi(u8 value, size_t idx) {
+    itargets_spi[idx] = value;
+    m_parent->update();
 }
 
 void gic400::distif::write_icfgr(u32 value) {
@@ -585,6 +590,7 @@ gic400::distif::distif(const sc_module_name& nm):
 
     itargets_spi.sync_always();
     itargets_spi.allow_read_write();
+    itargets_spi.on_write(&distif::write_itargets_spi);
 
     icfgr_sgi.allow_read_write();
     icfgr_sgi.sync_on_read();
@@ -1658,12 +1664,11 @@ void gic400::handle_ppi(size_t cpu, size_t idx, bool state) {
 
 void gic400::handle_spi(size_t idx, bool state) {
     size_t irq = NPRV + idx;
-    cpu_mask_t target_cpu = distif.itargets_spi[idx];
 
     set_irq_level(irq, state, gic400::ALL_CPU);
     set_irq_signaled(irq, false, gic400::ALL_CPU);
     if (get_irq_trigger(irq) == EDGE && state)
-        set_irq_pending(irq, true, target_cpu);
+        set_irq_pending(irq, true, gic400::ALL_CPU);
 
 #if defined(HAVE_INSCIGHT) && defined(INSCIGHT_IRQ_LEVEL) && \
     defined(INSCIGHT_IRQ_EDGE)
