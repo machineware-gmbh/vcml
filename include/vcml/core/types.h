@@ -316,7 +316,7 @@ ostream& operator<<(ostream& os, endianess e);
 constexpr endianess host_endian() {
 #if defined(MWR_HOST_LITTLE_ENDIAN)
     return ENDIAN_LITTLE;
-#elif defined(MWR_HOST_ENDIAN_BIG)
+#elif defined(MWR_HOST_BIG_ENDIAN)
     return ENDIAN_BIG;
 #else
     return ENDIAN_UNKNOWN;
