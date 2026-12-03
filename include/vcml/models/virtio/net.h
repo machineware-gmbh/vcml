@@ -61,6 +61,8 @@ private:
     bool m_nouni;
     bool m_nobcast;
 
+    bool m_active;
+
     vector<mac_addr> m_unicast;
     vector<mac_addr> m_multicast;
 

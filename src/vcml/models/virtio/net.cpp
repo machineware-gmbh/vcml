@@ -368,6 +368,7 @@ bool net::write_features(u64 features) {
         return false;
     }
 
+    m_active = true;
     return true;
 }
 
@@ -402,6 +403,9 @@ void net::eth_link_down() {
 }
 
 void net::eth_receive(const eth_frame& frame) {
+    if (!m_active)
+        return;
+
     if (filter(frame)) {
         eth_host::eth_receive(frame);
         m_rxev.notify(SC_ZERO_TIME);
@@ -420,6 +424,7 @@ net::net(const sc_module_name& nm):
     m_nomulti(false),
     m_nouni(false),
     m_nobcast(false),
+    m_active(false),
     m_unicast(),
     m_multicast(),
     m_rxev("rxev"),
@@ -448,6 +453,12 @@ net::~net() {
 }
 
 void net::reset() {
+    m_active = false;
+
+    eth_frame frame;
+    while (eth_rx_pop(frame))
+        continue;
+
     m_promisc = false;
     m_allmulti = false;
     m_alluni = false;
