@@ -184,7 +184,7 @@ public:
         reg<u32> typer; // IRQ Controller Type register
         reg<u32> iidr;  // Implementer Identification register
 
-        reg<u32, 31> igroupr; // Interrupt Group register
+        reg<u32, 32> igroupr; // Interrupt Group register
 
         reg<u32> isenabler_ppi;     // IRQ Set Enable register
         reg<u32, 31> isenabler_spi; // SPI Set Enable register

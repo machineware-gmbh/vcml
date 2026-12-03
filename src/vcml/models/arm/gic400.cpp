@@ -124,7 +124,8 @@ u32 gic400::distif::read_igroupr(size_t idx) {
     if (m_parent->secure && !in_secure_transaction())
         return 0;
 
-    cpu_mask_t mask = gen_cpu_mask(*this, "igroupr");
+    cpu_mask_t mask = idx == 0 ? gen_cpu_mask(*this, "igroupr")
+                               : gic400::ALL_CPU;
 
     u32 val = 0;
     for (size_t i = 0; i < 32; i++) {
@@ -138,12 +139,15 @@ void gic400::distif::write_igroupr(u32 val, size_t idx) {
     if (m_parent->secure && !in_secure_transaction())
         return;
 
-    cpu_mask_t mask = gen_cpu_mask(*this, "igroupr");
+    cpu_mask_t mask = idx == 0 ? gen_cpu_mask(*this, "igroupr")
+                               : gic400::ALL_CPU;
 
     for (size_t i = 0; i < 32; i++) {
         m_parent->set_irq_group(idx * 32 + i, extract(val, i, 1) ? GRP1 : GRP0,
                                 mask);
     }
+
+    m_parent->update();
 }
 
 u32 gic400::distif::read_isenabler_ppi() {
@@ -1487,7 +1491,7 @@ pair<bool, bool> gic400::update_excp_state(size_t cpu, size_t& irq,
     if (virt)
         lr = vifctrl.get_lr(irq, cpu);
     group_mode group = virt ? vifctrl.get_lr_group(lr, cpu)
-                            : get_irq_group(irq, cpu_mask);
+                            : get_irq_group(irq, get_cpu_mask(cpu, irq));
     bool pend = virt ? vifctrl.is_lr_pending(lr, cpu)
                      : test_pending(irq, cpu_mask);
     bool active = virt ? vifctrl.is_lr_active(lr, cpu)
