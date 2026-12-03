@@ -1491,7 +1491,7 @@ pair<bool, bool> gic400::update_excp_state(size_t cpu, size_t& irq,
     bool pend = virt ? vifctrl.is_lr_pending(lr, cpu)
                      : test_pending(irq, cpu_mask);
     bool active = virt ? vifctrl.is_lr_active(lr, cpu)
-                       : is_irq_active(irq, cpu);
+                       : is_irq_active(irq, cpu_mask);
 
     if (prio >= pmr || !pend)
         return { false, false };
