@@ -710,7 +710,7 @@ public:
         }
 
         u8 byte = 0;
-        EXPECT_OK(out.readw(MMIO_BASE + REG_CONFIG + 5, byte));
+        EXPECT_OK(out.readw(MMIO_BASE + (u64)REG_CONFIG + 5, byte));
         EXPECT_EQ(byte, 0xc5);
 
         EXPECT_EQ(read(SPLIT, REG_CONFIG_GEN), 0);
@@ -720,13 +720,13 @@ public:
         EXPECT_EQ(echo0.config[4], 0x44);
 
         u32 data = 0;
-        EXPECT_AE(out.readw(MMIO_BASE + REG_CONFIG + 16, data));
-        EXPECT_AE(out.writew(MMIO_BASE + REG_CONFIG + 16, data));
+        EXPECT_AE(out.readw(MMIO_BASE + (u64)REG_CONFIG + 16, data));
+        EXPECT_AE(out.writew(MMIO_BASE + (u64)REG_CONFIG + 16, data));
         EXPECT_EQ(read(SPLIT, REG_CONFIG_GEN), 1);
 
         start(SPLIT, F_VERSION_1);
         EXPECT_EQ(read(SPLIT, REG_CONFIG + 4), 0x11223344);
-        EXPECT_CE(out.writew(MMIO_BASE + REG_CONFIG + 4, data));
+        EXPECT_CE(out.writew(MMIO_BASE + (u64)REG_CONFIG + 4, data));
         EXPECT_EQ(read(SPLIT, REG_CONFIG + 4), 0x11223344);
 
         write(SPLIT, REG_STATUS, 0);

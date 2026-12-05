@@ -10,9 +10,7 @@
 
 #include "testing.h"
 
-enum : u8 {
-    RELEASED = 0x80,
-};
+constexpr u8 RELEASED = 0x80;
 
 class ockbd_test : public test_base
 {

@@ -292,7 +292,7 @@ public:
     void test_identification() {
         EXPECT_EQ(pci_read_cfg<u16>(PCI_VENDOR_OFFSET), PCI_VENDOR_QUMRANET);
         EXPECT_EQ(pci_read_cfg<u16>(PCI_DEVICE_OFFSET),
-                  PCI_DEVICE_VIRTIO + virtio_echo::DEVICE_ID);
+                  PCI_DEVICE_VIRTIO + (u16)virtio_echo::DEVICE_ID);
         EXPECT_EQ(pci_read_cfg<u16>(PCI_SUBVENDOR_OFFSET),
                   (u16)VIRTIO_VENDOR_VCML);
         EXPECT_EQ(pci_read_cfg<u16>(PCI_SUBDEVICE_OFFSET),

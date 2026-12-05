@@ -466,7 +466,7 @@ public:
         op_write64(OP_DCBAAP, DCBAA);
 
         m_cmd = { CMD_RING, RING_SIZE, 0, true };
-        op_write64(OP_CRCR, CMD_RING | CRCR_RCS);
+        op_write64(OP_CRCR, CMD_RING | (u64)CRCR_RCS);
 
         for (size_t i = 0; i < NUM_INTRS; i++)
             setup_interrupter(i);
@@ -756,7 +756,7 @@ public:
         EXPECT_EQ((usb3[2] >> 8) & 0xff, NUM_PORTS);
         EXPECT_EQ(usb3[3], 0u);
 
-        EXPECT_CE(out.writew(XHCI_BASE + CAP_HCSPARAMS1, 0u));
+        EXPECT_CE(out.writew(XHCI_BASE + (u64)CAP_HCSPARAMS1, 0u));
         EXPECT_CE(out.writew(XHCI_BASE + 0x20, 0u));
         EXPECT_EQ(cap(CAP_HCSPARAMS1), hcsparams1);
     }
@@ -996,13 +996,13 @@ public:
 
         m_cmd = { CMD_RING2, RING_SIZE, 0, true };
         op_write(OP_CRCR + 4, 0);
-        op_write(OP_CRCR, CMD_RING2 | CRCR_RCS);
+        op_write(OP_CRCR, CMD_RING2 | (u64)CRCR_RCS);
         EXPECT_EQ(command(CMD_NOOP), CC_SUCCESS);
         EXPECT_EQ(m_last.parameter, CMD_RING2);
         EXPECT_EQ(command(CMD_NOOP), CC_SUCCESS);
         EXPECT_EQ(m_last.parameter, CMD_RING2 + 16);
 
-        op_write(OP_CRCR, CMD_RING | CRCR_RCS);
+        op_write(OP_CRCR, CMD_RING | (u64)CRCR_RCS);
         EXPECT_EQ(command(CMD_NOOP), CC_SUCCESS);
         EXPECT_EQ(m_last.parameter, CMD_RING2 + 32);
 
@@ -1010,7 +1010,7 @@ public:
         EXPECT_FALSE(op_read(OP_CRCR) & CRCR_CRR);
         m_cmd = { CMD_RING, RING_SIZE, 0, true };
         memset(ptr(CMD_RING), 0, RING_SIZE * sizeof(trb));
-        op_write(OP_CRCR, CMD_RING | CRCR_RCS);
+        op_write(OP_CRCR, CMD_RING | (u64)CRCR_RCS);
         op_write(OP_USBCMD, USBCMD_RS | USBCMD_INTE);
         EXPECT_EQ(command(CMD_NOOP), CC_SUCCESS);
         EXPECT_EQ(m_last.parameter, CMD_RING);
