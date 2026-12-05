@@ -24,10 +24,12 @@ public:
 
     u64 suspend_start;
     u64 suspended_us;
+    atomic<bool> suspend_seen;
 
     virtual void session_suspend() override {
         test_base::session_suspend();
         suspend_start = mwr::timestamp_us();
+        suspend_seen = true;
     }
 
     virtual void session_resume() override {
@@ -45,7 +47,8 @@ public:
         interval(50, SC_MS),
         interval_us(50000),
         suspend_start(0),
-        suspended_us(0) {
+        suspended_us(0),
+        suspend_seen(false) {
         for (auto* throttle : { &sleeper, &waiter, &unknown }) {
             throttle->update_interval = interval;
             throttle->allow_overrun = false;
@@ -126,9 +129,11 @@ public:
         activate(sleeper);
 
         suspended_us = 0;
+        suspend_seen = false;
         suspender.suspend();
         thread t([&] {
-            while (!suspender.is_suspending())
+            // wait until the suspension is being measured, not just requested
+            while (!suspend_seen)
                 mwr::usleep(100);
             mwr::usleep(3 * interval_us);
             suspender.resume();
