@@ -101,6 +101,11 @@ constexpr size_t TX_EVFIFO_ELEMS = 2;
 constexpr size_t TX_FIFO_ELEMS = 2;
 
 constexpr u64 RX_FIFO0_START_ADDR = 0;
+constexpr u32 STD_FILTER_ADDR = 0x800;
+constexpr u32 XTD_FILTER_ADDR = 0x810;
+constexpr u32 RX_BUFFER_ADDR = 0x900;
+constexpr u32 RX_FIFO1_ADDR = 0xc00;
+constexpr size_t RX_ELEM_SZ = RX_BUF_ELEM_HDR_SZ + DATA_FIELD_SZ * 8;
 constexpr u64 TX_EVFIFO_START_ADDR = (RX_FIFO0_START_ADDR +
                                       RX_FIFO0_ELEMS * (RX_BUF_ELEM_HDR_SZ +
                                                         DATA_FIELD_SZ * 8));
@@ -207,6 +212,7 @@ public:
         add_test("strings", &m_can_bench::test_strings);
         add_test("tx", &m_can_bench::test_tx);
         add_test("rx", &m_can_bench::test_rx);
+        add_test("rx_filter", &m_can_bench::test_rx_filter);
     };
 
     void test_strings() {
@@ -393,7 +399,7 @@ public:
 
         EXPECT_EQ(buf0, rx_fifo0_hdr[0])
             << "rx fifo0 elem header not matching";
-        EXPECT_EQ(BUF_HDR1_DLC::set(test.dlc), rx_fifo0_hdr[1])
+        EXPECT_EQ(BUF_HDR1_DLC::set(test.dlc) | bit(31), rx_fifo0_hdr[1])
             << "rx fifo0 elem header not matching";
         if (!test.data.empty()) {
             EXPECT_EQ(
@@ -449,7 +455,8 @@ public:
 
         EXPECT_EQ(buf0, rx_fifo0_hdr[0])
             << "rx fifo0 elem header not matching";
-        EXPECT_EQ(BUF_HDR1_DLC::set(test.dlc) | mwr::bit(21), rx_fifo0_hdr[1])
+        EXPECT_EQ(BUF_HDR1_DLC::set(test.dlc) | mwr::bit(21) | mwr::bit(31),
+                  rx_fifo0_hdr[1])
             << "rx fifo0 elem header not matching";
         if (!test.data.empty()) {
             EXPECT_EQ(
@@ -487,6 +494,99 @@ public:
         test_rx_frame(generate_can_frame(false, true));  // can + rtr
         test_rx_fd_frame(generate_canfd_frame(false));   // canfd
         test_rx_fd_frame(generate_canfd_frame(true));    // canfd + eff
+    }
+
+    u32 read_and_clear_ir() {
+        u32 ir = 0;
+        EXPECT_OK(out.readw(REG_IR, ir));
+        EXPECT_OK(out.writew(REG_IR, ~0u));
+        return ir;
+    }
+
+    void send_std(u32 id) {
+        can_frame frame = generate_can_frame(false, false);
+        frame.canid = id;
+        can.can_out.send(frame);
+        wait(1, SC_NS);
+    }
+
+    void check_rx_elem(u64 addr, u32 hdr0, u32 hdr1) {
+        u32 hdr[2] = {};
+        u8 data[4] = {};
+        EXPECT_OK(out.readw(addr_msgram.start + addr, hdr));
+        EXPECT_OK(out.read(addr_msgram.start + addr + 8, data, 4));
+        EXPECT_EQ(hdr[0], hdr0);
+        EXPECT_EQ(hdr[1], hdr1);
+        EXPECT_EQ(data[0], 0xde);
+        EXPECT_EQ(data[3], 0xef);
+    }
+
+    void test_rx_filter() {
+        const u32 std_filters[] = {
+            7u << 27 | 0x123u << 16 | 3u,
+            2u << 30 | 2u << 27 | 0x200u << 16 | 0x700u,
+            1u << 30 | 3u << 27 | 0x300u << 16 | 0x301u,
+        };
+
+        const u32 xtd_filter[2] = { 6u << 29 | 0x1000u, 0x1fffu };
+
+        EXPECT_OK(out.writew(REG_CCCR, 3u));
+        EXPECT_OK(out.write(addr_msgram.start + STD_FILTER_ADDR, std_filters,
+                            sizeof(std_filters)));
+        EXPECT_OK(out.write(addr_msgram.start + XTD_FILTER_ADDR, xtd_filter,
+                            sizeof(xtd_filter)));
+        EXPECT_OK(out.writew(REG_SIDFC, 3u << 16 | STD_FILTER_ADDR));
+        EXPECT_OK(out.writew(REG_XIDFC, 1u << 16 | XTD_FILTER_ADDR));
+        EXPECT_OK(out.writew(REG_GFC, 2u << 4));
+        EXPECT_OK(out.writew(REG_RXBC, RX_BUFFER_ADDR));
+        EXPECT_OK(out.writew(REG_RXF1C, RX_FIFO1_ADDR | RXFC_FS::set(2)));
+        EXPECT_OK(out.writew(REG_RXESC, 0x777u));
+        EXPECT_OK(out.writew(REG_IE, bit(4) | bit(8) | bit(19)));
+        EXPECT_OK(out.writew(REG_CCCR, 0u));
+        read_and_clear_ir();
+
+        u32 val = 0;
+        send_std(0x123);
+        EXPECT_EQ(read_and_clear_ir(), bit(19));
+        EXPECT_OK(out.readw(REG_NDAT1, val));
+        EXPECT_EQ(val, bit(3));
+        check_rx_elem(RX_BUFFER_ADDR + 3 * RX_ELEM_SZ,
+                      BUF_HDR0_ID_STD::set(0x123), BUF_HDR1_DLC::set(4));
+
+        send_std(0x123);
+        EXPECT_EQ(read_and_clear_ir(), 0u);
+        EXPECT_OK(out.writew(REG_NDAT1, bit(3)));
+        EXPECT_OK(out.readw(REG_NDAT1, val));
+        EXPECT_EQ(val, 0u);
+
+        send_std(0x2a5);
+        EXPECT_EQ(read_and_clear_ir(), bit(4));
+        EXPECT_OK(out.readw(REG_RXF1S, val));
+        EXPECT_EQ(get_field<RXFS_FFL>(val), 1u);
+        EXPECT_EQ(get_field<RXFS_FGI>(val), 0u);
+        check_rx_elem(RX_FIFO1_ADDR, BUF_HDR0_ID_STD::set(0x2a5),
+                      BUF_HDR1_DLC::set(4) | 1u << 24);
+        EXPECT_OK(out.writew(REG_RXF1A, 0u));
+        EXPECT_OK(out.readw(REG_RXF1S, val));
+        EXPECT_EQ(get_field<RXFS_FFL>(val), 0u);
+        EXPECT_EQ(get_field<RXFS_FGI>(val), 1u);
+
+        send_std(0x300);
+        EXPECT_EQ(read_and_clear_ir(), 0u);
+        send_std(0x555);
+        EXPECT_EQ(read_and_clear_ir(), 0u);
+
+        can_frame frame = generate_can_frame(true, false);
+        frame.canid = 0x1234;
+        frame.eff = true;
+        can.can_out.send(frame);
+        wait(1, SC_NS);
+        EXPECT_EQ(read_and_clear_ir(), bit(4) | bit(8));
+        EXPECT_OK(out.readw(REG_HPMS, val));
+        EXPECT_EQ(val, 0x80c1u);
+        check_rx_elem(RX_FIFO1_ADDR + RX_ELEM_SZ,
+                      BUF_HDR0_ID_XTD::set(0x1234) | BUF_HDR0_XTD,
+                      BUF_HDR1_DLC::set(4));
     }
 };
 

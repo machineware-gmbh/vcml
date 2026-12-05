@@ -369,19 +369,10 @@ enum rx_buf_r0_bits : u32 {
     RXBUF_R0_ID_STD = BUF_HDR0_ID_STD::MASK, // identifier standard
 };
 
-enum rx_buf_r1a_bits : u32 {
-    RXBUF_R1A_TXTS = bitmask(16),
-    RXBUF_R1A_DLC_MASK = BUF_HDR1_DLC::MASK, // data length code
-    RXBUF_R1A_FIDX = bitmask(7, 21),         // filter idx
-    RXBUF_R1A_ANMF = bit(31),                // accepted non-matching frame
-};
+typedef field<24, 7, u32> RXBUF_R1_FIDX; // filter idx
 
-enum rx_buf_r1b_bits : u32 {
-    RXBUF_R1B_RXTSP = bitmask(4),
-    RXBUF_R1B_TSC = bit(4),
-    RXBUF_R1B_DLC = BUF_HDR1_DLC::MASK, // data length code
-    RXBUF_R1B_FIDX = bitmask(7, 21),    // filter idx
-    RXBUF_R1B_ANMF = bit(31),           // accepted non-matching frame
+enum rx_buf_r1_bits : u32 {
+    RXBUF_R1_ANMF = bit(31), // accepted non-matching frame
 };
 
 constexpr size_t TX_BUF_ELEM_HDR_SZ = 8;
@@ -440,38 +431,27 @@ void m_can::tx_evfifo_upd_fill_lvl() {
     }
 }
 
-size_t m_can::get_rx_fifo0_elems() const {
-    size_t tmp = rxf0c.get_field<RXFC_FS>();
+size_t m_can::get_rx_fifo_elems(size_t n) const {
+    size_t tmp = (n ? rxf1c : rxf0c).get_field<RXFC_FS>();
     return tmp < 64 ? tmp : 64;
 }
 
-void m_can::rx_fifo0_upd_fill_lvl() {
-    size_t nelem = get_rx_fifo0_elems();
-    if (nelem == 0)
+void m_can::rx_fifo_ack(size_t n, u32 val) {
+    reg<u32>& rxfs = n ? rxf1s : rxf0s;
+    size_t nelem = get_rx_fifo_elems(n);
+    size_t idx = val & RXFA_FAI;
+    if (nelem == 0 || idx >= nelem)
         return;
 
-    size_t get_idx = rxf0s.get_field<RXFS_FGI>();
-    size_t put_idx = rxf0s.get_field<RXFS_FPI>();
-    size_t fill_lvl = put_idx >= get_idx ? put_idx - get_idx
-                                         : nelem - get_idx + put_idx;
+    size_t get_idx = rxfs.get_field<RXFS_FGI>();
+    size_t fill_lvl = rxfs.get_field<RXFS_FFL>();
+    size_t count = (idx + nelem - get_idx) % nelem + 1;
+    if (count > fill_lvl)
+        return;
 
-    rxf0s.set_field<RXFS_FFL>(fill_lvl);
-
-    size_t watermark = rxf0c.get_field<RXFC_FWM>();
-    if (watermark > 0 && watermark <= 64 && fill_lvl >= watermark)
-        raise_irq(IR_RF0W);
-
-    if (fill_lvl >= nelem) {
-        rxf0s |= RXFS_FF;
-        if (rxf0c & RXFC_FOM) { // overwrite mode
-            rxf0s.set_field<RXFS_FGI>(get_idx + 1);
-            rxf0s.set_field<RXFS_FPI>(put_idx + 1);
-        } else { // blocking mode
-            raise_irq(IR_RF0F);
-        }
-    } else {
-        rxf0s &= ~RXFS_FF;
-    }
+    rxfs.set_field<RXFS_FFL>(fill_lvl - count);
+    rxfs.set_field<RXFS_FGI>((idx + 1) % nelem);
+    rxfs &= ~RXFS_FF;
 }
 
 void m_can::write_dbtp(u32 val) {
@@ -556,6 +536,8 @@ void m_can::write_ir(u32 val) {
         txefs &= ~TXEFS_TEFL;
     if (val & IR_RF0L)
         rxf0s &= ~RXFS_RFL;
+    if (val & IR_RF1L)
+        rxf1s &= ~RXFS_RFL;
 
     update_irq();
 }
@@ -586,12 +568,21 @@ void m_can::write_rxf0c(u32 val) {
 }
 
 void m_can::write_rxf0a(u32 val) {
-    size_t nelem = get_rx_fifo0_elems();
-    if (nelem != 0) {
-        rxf0a = (val & RXFA_FAI);
-        rxf0s.set_field<RXFS_FGI>(((rxf0a & RXFA_FAI) + 1) % nelem);
-        rx_fifo0_upd_fill_lvl();
-    }
+    rxf0a = val & RXFA_FAI;
+    rx_fifo_ack(0, val);
+}
+
+void m_can::write_rxf1a(u32 val) {
+    rxf1a = val & RXFA_FAI;
+    rx_fifo_ack(1, val);
+}
+
+void m_can::write_ndat1(u32 val) {
+    ndat1 &= ~val;
+}
+
+void m_can::write_ndat2(u32 val) {
+    ndat2 &= ~val;
 }
 
 void m_can::write_rxbc(u32 val) {
@@ -785,65 +776,281 @@ void m_can::txthread() {
     }
 }
 
+static bool rx_filter_match(u32 type, u32 id, u32 id1, u32 id2) {
+    switch (type) {
+    case 0:
+        return id >= id1 && id <= id2;
+    case 1:
+        return id == id1 || id == id2;
+    case 2:
+        return (id & id2) == (id1 & id2);
+    default:
+        return false;
+    }
+}
+
+bool m_can::rx_buffer_busy(size_t idx) const {
+    const reg<u32>& ndat = idx < 32 ? ndat1 : ndat2;
+    return ndat & bit(idx % 32);
+}
+
+bool m_can::rx_apply_fec(u32 fec, size_t bufidx, rx_match& m) const {
+    switch (fec) {
+    case 1:
+    case 5:
+        m.target = RX_FIFO0;
+        break;
+    case 2:
+    case 6:
+        m.target = RX_FIFO1;
+        break;
+    case 4:
+        m.target = RX_REJECT;
+        break;
+    case 7:
+        if (rx_buffer_busy(bufidx))
+            return false;
+        m.target = RX_BUFFER;
+        m.bufidx = bufidx;
+        break;
+    default:
+        m.target = RX_REJECT;
+        break;
+    }
+
+    m.hpm = fec >= 4 && fec <= 6;
+    return true;
+}
+
+bool m_can::rx_filter(const can_frame& rx, rx_match& m) {
+    m = {};
+    m.flst = rx.eff;
+
+    u64 base = msg_ram_addr.get().start;
+    u32 id = rx.id();
+
+    if (!rx.eff) {
+        if (rx.rtr && (gfc & GFC_RRFS))
+            return true;
+
+        size_t lss = (sidfc & SIDFC_LSS) >> 16;
+        u64 addr = base + (sidfc & SIDFC_FLSSA);
+        for (size_t i = 0; i < lss; i++, addr += 4) {
+            u32 f;
+            if (failed(dma.readw(addr, f)))
+                return false;
+
+            u32 sft = f >> 30;
+            u32 sfec = (f >> 27) & 7;
+            u32 id1 = (f >> 16) & 0x7ff;
+            u32 id2 = f & 0x7ff;
+
+            if (sfec == 0)
+                continue;
+
+            if (sfec == 7) {
+                if (id != id1 || (id2 >> 9) != 0)
+                    continue;
+            } else if (!rx_filter_match(sft, id, id1, id2)) {
+                continue;
+            }
+
+            if (rx_apply_fec(sfec, id2 & 0x3f, m)) {
+                m.fidx = i;
+                return true;
+            }
+        }
+
+        m.anmf = true;
+        u32 anfs = (gfc & GFC_ANFS) >> 4;
+        m.target = anfs == 0 ? RX_FIFO0 : anfs == 1 ? RX_FIFO1 : RX_REJECT;
+        return true;
+    }
+
+    if (rx.rtr && (gfc & GFC_RRFE))
+        return true;
+
+    size_t lse = (xidfc & XIDFC_LSE) >> 16;
+    u64 addr = base + (xidfc & XIDFC_FLESA);
+    for (size_t i = 0; i < lse; i++, addr += 8) {
+        u32 f[2];
+        if (failed(dma.readw(addr, f[0])) || failed(dma.readw(addr + 4, f[1])))
+            return false;
+
+        u32 efec = f[0] >> 29;
+        u32 eft = f[1] >> 30;
+        u32 id1 = f[0] & XIDAM_EIDM;
+        u32 id2 = f[1] & XIDAM_EIDM;
+        u32 idm = eft == 3 ? id : id & xidam;
+
+        if (efec == 0)
+            continue;
+
+        if (efec == 7) {
+            if ((id & xidam) != id1 || ((id2 >> 9) & 3) != 0)
+                continue;
+        } else if (!rx_filter_match(eft == 3 ? 0 : eft, idm, id1, id2)) {
+            continue;
+        }
+
+        if (rx_apply_fec(efec, id2 & 0x3f, m)) {
+            m.fidx = i;
+            return true;
+        }
+    }
+
+    m.anmf = true;
+    u32 anfe = (gfc & GFC_ANFE) >> 2;
+    m.target = anfe == 0 ? RX_FIFO0 : anfe == 1 ? RX_FIFO1 : RX_REJECT;
+    return true;
+}
+
+bool m_can::rx_store(u64 addr, size_t datasz, const can_frame& rx,
+                     const rx_match& m) {
+    u32 hdr[2] = {};
+
+    if (rx.eff) {
+        set_field<BUF_HDR0_ID_XTD>(hdr[0], rx.id());
+        hdr[0] |= BUF_HDR0_XTD;
+    } else {
+        set_field<BUF_HDR0_ID_STD>(hdr[0], rx.id());
+    }
+
+    set_bit<BUF_HDR0_RTR>(hdr[0], rx.rtr);
+    set_bit<BUF_HDR0_ESI>(hdr[0], rx.esi);
+    set_bit<BUF_HDR1_BRS>(hdr[1], rx.brs);
+    set_bit<BUF_HDR1_FDF>(hdr[1], rx.fdf);
+    set_field<BUF_HDR1_DLC>(hdr[1], rx.dlc);
+    if (m.anmf)
+        hdr[1] |= RXBUF_R1_ANMF;
+    else
+        set_field<RXBUF_R1_FIDX>(hdr[1], m.fidx);
+
+    vector<u8> data(datasz, 0);
+    memcpy(data.data(), rx.data.data(), min(datasz, rx.data.size()));
+
+    if (failed(dma.writew(addr, hdr[0])) ||
+        failed(dma.writew(addr + 4, hdr[1])) ||
+        (!data.empty() &&
+         failed(dma.write(addr + RX_BUF_ELEM_HDR_SZ, data.data(), datasz)))) {
+        log_warn("DMA access failed at 0x%llx", addr);
+        raise_irq(IR_MRAF);
+        return false;
+    }
+
+    return true;
+}
+
+bool m_can::rx_store_fifo(size_t n, const can_frame& rx, const rx_match& m) {
+    reg<u32>& rxfc = n ? rxf1c : rxf0c;
+    reg<u32>& rxfs = n ? rxf1s : rxf0s;
+    size_t datasz = n ? m_rx_fifo1_elem_data_sz : m_rx_fifo0_elem_data_sz;
+    u32 irqs = n ? IR_RF1N : IR_RF0N;
+
+    size_t nelem = get_rx_fifo_elems(n);
+    if (nelem == 0)
+        return false;
+
+    size_t fill_lvl = rxfs.get_field<RXFS_FFL>();
+    if (fill_lvl >= nelem) {
+        if (!(rxfc & RXFC_FOM)) {
+            rxfs |= RXFS_RFL;
+            raise_irq(irqs << 3);
+            return false;
+        }
+
+        size_t get_idx = rxfs.get_field<RXFS_FGI>();
+        rxfs.set_field<RXFS_FGI>((get_idx + 1) % nelem);
+        fill_lvl--;
+    }
+
+    size_t put_idx = rxfs.get_field<RXFS_FPI>();
+    u64 addr = msg_ram_addr.get().start + rxfc.get_field<RXFC_FSA>();
+    addr += put_idx * (RX_BUF_ELEM_HDR_SZ + datasz);
+    if (!rx_store(addr, datasz, rx, m))
+        return false;
+
+    rxfs.set_field<RXFS_FPI>((put_idx + 1) % nelem);
+    rxfs.set_field<RXFS_FFL>(++fill_lvl);
+
+    size_t watermark = rxfc.get_field<RXFC_FWM>();
+    if (watermark > 0 && watermark <= 64 && fill_lvl == watermark)
+        raise_irq(irqs << 1);
+
+    if (fill_lvl >= nelem) {
+        rxfs |= RXFS_FF;
+        raise_irq(irqs << 2);
+    }
+
+    raise_irq(irqs);
+    return true;
+}
+
+bool m_can::rx_store_buffer(const can_frame& rx, const rx_match& m) {
+    u64 addr = msg_ram_addr.get().start + (rxbc & RXBC_RBSA);
+    addr += m.bufidx * (RX_BUF_ELEM_HDR_SZ + m_rx_buf_elem_data_sz);
+    if (!rx_store(addr, m_rx_buf_elem_data_sz, rx, m))
+        return false;
+
+    reg<u32>& ndat = m.bufidx < 32 ? ndat1 : ndat2;
+    ndat |= bit(m.bufidx % 32);
+    raise_irq(IR_DRX);
+    return true;
+}
+
 void m_can::rxthread() {
     while (true) {
         wait(m_rxev);
 
         can_frame rx{};
         while (can_rx_pop(rx)) {
-            if (!m_tx_rx_enabled || get_tx_buf_elems() == 0 ||
-                get_rx_fifo0_elems() == 0) {
+            if (!m_tx_rx_enabled) {
                 log_debug("rx disabled, frame dropped");
+                continue;
+            }
+
+            rx_match m;
+            if (!rx_filter(rx, m)) {
+                raise_irq(IR_MRAF);
+                continue;
+            }
+
+            bool stored = false;
+            switch (m.target) {
+            case RX_FIFO0:
+                stored = rx_store_fifo(0, rx, m);
+                break;
+            case RX_FIFO1:
+                stored = rx_store_fifo(1, rx, m);
+                break;
+            case RX_BUFFER:
+                stored = rx_store_buffer(rx, m);
+                break;
+            default:
                 break;
             }
 
-            if (rxf0s & RXFS_FF) {
-                rxf0s |= RXFS_RFL;
-                raise_irq(IR_RF0L);
-                break;
+            if (m.hpm) {
+                u32 msi = 0;
+                size_t bidx = 0;
+                if (m.target == RX_FIFO0 || m.target == RX_FIFO1) {
+                    size_t n = m.target == RX_FIFO1 ? 1 : 0;
+                    reg<u32>& rxfs = n ? rxf1s : rxf0s;
+                    size_t nelem = get_rx_fifo_elems(n);
+                    msi = stored ? 2 + n : 1;
+                    if (stored && nelem > 0) {
+                        size_t put_idx = rxfs.get_field<RXFS_FPI>();
+                        bidx = (put_idx + nelem - 1) % nelem;
+                    }
+                }
+
+                u32 val = (bidx & HPMS_BIDX) | (msi << 6) |
+                          ((m.fidx << 8) & HPMS_FIDX);
+                if (m.flst)
+                    val |= HPMS_FLST;
+                hpms = val;
+                raise_irq(IR_HPM);
             }
-
-            size_t put_idx = rxf0s.get_field<RXFS_FPI>();
-            u64 addr = msg_ram_addr.get().start + rxf0c.get_field<RXFC_FSA>();
-            u32 rx_buf_elem_hdr[2] = {};
-
-            if (rx.eff) {
-                set_field<BUF_HDR0_ID_XTD>(rx_buf_elem_hdr[0], rx.id());
-                rx_buf_elem_hdr[0] |= BUF_HDR0_XTD;
-            } else {
-                set_field<BUF_HDR0_ID_STD>(rx_buf_elem_hdr[0], rx.id());
-            }
-
-            set_bit<BUF_HDR0_RTR>(rx_buf_elem_hdr[0], rx.rtr);
-            set_bit<BUF_HDR1_FDF>(rx_buf_elem_hdr[1], rx.fdf);
-            set_field<BUF_HDR1_DLC>(rx_buf_elem_hdr[1], rx.dlc);
-
-            addr += put_idx * (RX_BUF_ELEM_HDR_SZ + m_rx_fifo0_elem_data_sz);
-            if (failed(dma.writew(addr, rx_buf_elem_hdr))) {
-                log_warn("DMA access failed at 0x%llx", addr);
-                break;
-            }
-
-            addr += RX_BUF_ELEM_HDR_SZ;
-            void* data = rx.data.data();
-            size_t len = rx.data.size();
-            if (!rx.data.empty() && failed(dma.write(addr, data, len))) {
-                log_warn("DMA access failed at 0x%llx", addr);
-                break;
-            }
-
-            addr += rx.data.size();
-            vector<u8> zeros(m_rx_fifo0_elem_data_sz - rx.data.size(), 0);
-            data = zeros.data();
-            len = zeros.size();
-            if (!zeros.empty() && failed(dma.write(addr, data, len))) {
-                log_warn("DMA access failed at 0x%llx", addr);
-                break;
-            }
-
-            rxf0s.set_field<RXFS_FPI>((put_idx + 1) % get_rx_fifo0_elems());
-            rx_fifo0_upd_fill_lvl();
-            raise_irq(IR_RF0N);
         }
     }
 }
@@ -996,11 +1203,13 @@ m_can::m_can(const sc_module_name& nm, const range& msg_ram):
     hpms.sync_on_read();
     hpms.allow_read_only();
 
-    ndat1.sync_never();
+    ndat1.sync_always();
     ndat1.allow_read_write();
+    ndat1.on_write(&m_can::write_ndat1);
 
-    ndat2.sync_never();
+    ndat2.sync_always();
     ndat2.allow_read_write();
+    ndat2.on_write(&m_can::write_ndat2);
 
     rxf0c.sync_always();
     rxf0c.allow_read_write();
@@ -1021,11 +1230,12 @@ m_can::m_can(const sc_module_name& nm, const range& msg_ram):
     rxf1c.allow_read_write();
     rxf1c.on_write(&m_can::write_rxf1c);
 
-    rxf1s.sync_on_read();
+    rxf1s.sync_always();
     rxf1s.allow_read_only();
 
     rxf1a.sync_always();
     rxf1a.allow_read_write();
+    rxf1a.on_write(&m_can::write_rxf1a);
 
     rxesc.sync_always();
     rxesc.allow_read_write();

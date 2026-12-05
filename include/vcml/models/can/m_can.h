@@ -47,8 +47,32 @@ private:
     size_t get_tx_evfifo_elems() const;
     void tx_evfifo_upd_fill_lvl();
 
-    size_t get_rx_fifo0_elems() const;
-    void rx_fifo0_upd_fill_lvl();
+    enum rx_target {
+        RX_REJECT,
+        RX_FIFO0,
+        RX_FIFO1,
+        RX_BUFFER,
+    };
+
+    struct rx_match {
+        rx_target target;
+        size_t bufidx;
+        size_t fidx;
+        bool anmf;
+        bool hpm;
+        bool flst;
+    };
+
+    size_t get_rx_fifo_elems(size_t n) const;
+    void rx_fifo_ack(size_t n, u32 val);
+
+    bool rx_buffer_busy(size_t idx) const;
+    bool rx_apply_fec(u32 fec, size_t bufidx, rx_match& m) const;
+    bool rx_filter(const can_frame& rx, rx_match& m);
+    bool rx_store(u64 addr, size_t datasz, const can_frame& rx,
+                  const rx_match& m);
+    bool rx_store_fifo(size_t n, const can_frame& rx, const rx_match& m);
+    bool rx_store_buffer(const can_frame& rx, const rx_match& m);
 
     void write_dbtp(u32 val);
     void write_test(u32 val);
@@ -67,6 +91,9 @@ private:
     void write_xidam(u32 val);
     void write_rxf0c(u32 val);
     void write_rxf0a(u32 val);
+    void write_rxf1a(u32 val);
+    void write_ndat1(u32 val);
+    void write_ndat2(u32 val);
     void write_rxbc(u32 val);
     void write_rxf1c(u32 val);
     void write_rxesc(u32 val);
