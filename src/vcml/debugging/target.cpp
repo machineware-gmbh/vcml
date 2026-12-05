@@ -286,8 +286,11 @@ void target::define_cpureg(size_t regno, const string& name, size_t size,
     u8* def = nullptr;
     if (is_read_allowed(prot)) {
         buffer.resize(size * count);
-        if (!read_reg_dbg(regno, buffer.data(), buffer.size()))
-            VCML_ERROR("failed to initialize cpureg %s", name.c_str());
+        if (!read_reg_dbg(regno, buffer.data(), buffer.size())) {
+            m_log.warn("failed to initialize cpureg %s", name.c_str());
+            std::fill(buffer.begin(), buffer.end(), 0);
+        }
+
         def = buffer.data();
     }
 
@@ -327,7 +330,7 @@ void target::fetch_cpuregs() {
             continue;
 
         if (!reg.read(reg.prop->raw_ptr(), reg.prop->raw_len()))
-            log_warn("failed to fetch cpureg %s", reg.name.c_str());
+            m_log.warn("failed to fetch cpureg %s", reg.name.c_str());
     }
 }
 
@@ -337,7 +340,7 @@ void target::flush_cpuregs() {
             continue;
 
         if (!reg.write(reg.prop->raw_ptr(), reg.prop->raw_len()))
-            log_warn("failed to flush cpureg %s", reg.name.c_str());
+            m_log.warn("failed to flush cpureg %s", reg.name.c_str());
     }
 }
 
@@ -506,10 +509,16 @@ void target::on_subscribe(const string& event, vspsubscriber* s) {
     s->on_event(m_host, event, now, callstack_update({}, m_callstack));
 }
 
+static mwr::logger& find_logger(sc_object* obj) {
+    module* mod = hierarchy_search<module>(obj);
+    return mod ? mod->log : mwr::log;
+}
+
 target::target(sc_object& host, const string& target_name,
                const string& group):
     m_mtx(),
     m_host(host),
+    m_log(find_logger(&host)),
     m_name(target_name),
     m_group(group),
     m_suspendable(true),

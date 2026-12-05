@@ -81,6 +81,7 @@ private:
     mutable mutex m_mtx;
 
     sc_object& m_host;
+    mwr::logger& m_log;
 
     string m_name;
     string m_group;
