@@ -142,7 +142,6 @@ add_library(vcml STATIC
     ${src}/vcml/models/gpio/gate.cpp
     ${src}/vcml/models/gpio/mmgpio.cpp
     ${src}/vcml/models/gpio/sifive.cpp
-    ${src}/vcml/models/gpio/pl061.cpp
     ${src}/vcml/models/serial/backend_null.cpp
     ${src}/vcml/models/serial/backend_fd.cpp
     ${src}/vcml/models/serial/backend_file.cpp
@@ -152,15 +151,12 @@ add_library(vcml STATIC
     ${src}/vcml/models/serial/backend.cpp
     ${src}/vcml/models/serial/terminal.cpp
     ${src}/vcml/models/serial/uart.cpp
-    ${src}/vcml/models/serial/pl011.cpp
     ${src}/vcml/models/serial/nrf51.cpp
     ${src}/vcml/models/serial/cdns.cpp
     ${src}/vcml/models/serial/sifive.cpp
     ${src}/vcml/models/serial/uartlite.cpp
     ${src}/vcml/models/timers/rtc1742.cpp
-    ${src}/vcml/models/timers/sp804.cpp
     ${src}/vcml/models/timers/nrf51.cpp
-    ${src}/vcml/models/timers/pl031.cpp
     ${src}/vcml/models/block/backend_file.cpp
     ${src}/vcml/models/block/backend_ram.cpp
     ${src}/vcml/models/block/backend.cpp
@@ -192,7 +188,6 @@ add_library(vcml STATIC
     ${src}/vcml/models/spi/flash.cpp
     ${src}/vcml/models/spi/ocspi.cpp
     ${src}/vcml/models/spi/sifive.cpp
-    ${src}/vcml/models/spi/pl022.cpp
     ${src}/vcml/models/sd/card.cpp
     ${src}/vcml/models/sd/sdhci.cpp
     ${src}/vcml/models/usb/device.cpp
@@ -219,12 +214,6 @@ add_library(vcml STATIC
     ${src}/vcml/models/opencores/ompic.cpp
     ${src}/vcml/models/opencores/ockbd.cpp
     ${src}/vcml/models/opencores/ocfbc.cpp
-    ${src}/vcml/models/arm/pl190vic.cpp
-    ${src}/vcml/models/arm/syscon.cpp
-    ${src}/vcml/models/arm/gic400.cpp
-    ${src}/vcml/models/arm/gicv2m.cpp
-    ${src}/vcml/models/arm/arch_timer.cpp
-    ${src}/vcml/models/dma/pl330.cpp
     ${src}/vcml/models/riscv/clint.cpp
     ${src}/vcml/models/riscv/plic.cpp
     ${src}/vcml/models/riscv/aclint.cpp

@@ -97,21 +97,17 @@
 #include "vcml/models/gpio/gate.h"
 #include "vcml/models/gpio/mmgpio.h"
 #include "vcml/models/gpio/sifive.h"
-#include "vcml/models/gpio/pl061.h"
 
 #include "vcml/models/serial/backend.h"
 #include "vcml/models/serial/terminal.h"
 #include "vcml/models/serial/uart.h"
-#include "vcml/models/serial/pl011.h"
 #include "vcml/models/serial/nrf51.h"
 #include "vcml/models/serial/cdns.h"
 #include "vcml/models/serial/sifive.h"
 #include "vcml/models/serial/uartlite.h"
 
 #include "vcml/models/timers/rtc1742.h"
-#include "vcml/models/timers/sp804.h"
 #include "vcml/models/timers/nrf51.h"
-#include "vcml/models/timers/pl031.h"
 
 #include "vcml/models/block/backend.h"
 #include "vcml/models/block/disk.h"
@@ -144,7 +140,6 @@
 #include "vcml/models/spi/flash.h"
 #include "vcml/models/spi/ocspi.h"
 #include "vcml/models/spi/sifive.h"
-#include "vcml/models/spi/pl022.h"
 
 #include "vcml/models/sd/card.h"
 #include "vcml/models/sd/sdhci.h"
@@ -178,14 +173,6 @@
 #include "vcml/models/opencores/ompic.h"
 #include "vcml/models/opencores/ockbd.h"
 #include "vcml/models/opencores/ocfbc.h"
-
-#include "vcml/models/dma/pl330.h"
-
-#include "vcml/models/arm/pl190vic.h"
-#include "vcml/models/arm/syscon.h"
-#include "vcml/models/arm/gic400.h"
-#include "vcml/models/arm/gicv2m.h"
-#include "vcml/models/arm/arch_timer.h"
 
 #include "vcml/models/riscv/clint.h"
 #include "vcml/models/riscv/plic.h"

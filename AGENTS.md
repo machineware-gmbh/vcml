@@ -125,7 +125,7 @@ Presets need CMake 3.25 or newer and Ninja.
 git submodule update --init --recursive          # cmake/ and test/googletest
 cmake --workflow --preset gcc-debug              # configure, build, install
 ctest --preset gcc-debug                         # run all tests
-ctest --preset gcc-debug -R models/timer_pl031   # run one test
+ctest --preset gcc-debug -R models/gpio_mmgpio   # run one test
 cmake --build --preset gcc-debug                 # rebuild after changes
 ```
 
@@ -136,7 +136,7 @@ cmake --build --preset gcc-debug                 # rebuild after changes
   `msvc-release`.
 - Test binaries need the path to `test/resources` as an argument when run
   directly:
-  `BUILD/gcc-debug/.BUILD/test/models/timer_pl031 test/resources --gtest_filter=timer.pl031`
+  `BUILD/gcc-debug/.BUILD/test/models/gpio_mmgpio test/resources --gtest_filter=gpio.mmgpio`
 - `cmake --workflow --preset clang-tidy` builds with clang-tidy; all
   warnings are errors. CI runs the same check.
 - CI builds against SystemC 2.3.0a to 3.0.0 on Linux, Windows (MSVC) and
@@ -187,7 +187,7 @@ cmake --build --preset gcc-debug                 # rebuild after changes
 ## Adding a model to VCML
 
 Only for generic models MachineWare wants in VCML; the user should ask at
-contact@machineware.de first. `timers/pl031` is a compact example.
+contact@machineware.de first. `gpio/mmgpio` is a compact example.
 
 1. Header `include/vcml/models/<category>/<name>.h`: a class derived from
    `vcml::peripheral` with `reg<T>` registers, a `tlm_target_socket`,
@@ -199,7 +199,7 @@ contact@machineware.de first. `timers/pl031` is a compact example.
    `VCML_EXPORT_MODEL(vcml::<category>::<name>, name, args)`.
 3. Add the source to `add_library(vcml ...)` in `CMakeLists.txt` and the
    header to `include/vcml.h`.
-4. Add a test such as `test/models/timer_pl031.cpp` and a matching
+4. Add a test such as `test/models/gpio_mmgpio.cpp` and a matching
    `model_test(...)` line in `test/models/CMakeLists.txt`.
 5. Document the model in `doc/models/<name>.md` and link it from
    `doc/main.md`.
