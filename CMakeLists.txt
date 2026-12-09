@@ -136,6 +136,7 @@ add_library(vcml STATIC
     ${src}/vcml/models/generic/bus.cpp
     ${src}/vcml/models/generic/memory.cpp
     ${src}/vcml/models/generic/hwrng.cpp
+    ${src}/vcml/models/generic/unimp.cpp
     ${src}/vcml/models/generic/fbdev.cpp
     ${src}/vcml/models/gpio/buttons.cpp
     ${src}/vcml/models/gpio/leds.cpp

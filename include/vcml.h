@@ -90,6 +90,7 @@
 #include "vcml/models/generic/bus.h"
 #include "vcml/models/generic/memory.h"
 #include "vcml/models/generic/hwrng.h"
+#include "vcml/models/generic/unimp.h"
 #include "vcml/models/generic/fbdev.h"
 
 #include "vcml/models/gpio/buttons.h"

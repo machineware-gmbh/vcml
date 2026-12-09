@@ -26,6 +26,7 @@ can be used as *off-the-shelf* components to swiftly assemble an entire VP.
   * [DS1742 RTC](models/rtc1742.md)
   * [SDHCI](models/sdhci.md)
   * [HWRNG](models/hwrng.md)
+  * [Unimplemented Device](models/unimp.md)
   * [FBDEV](models/fbdev.md)
   * [VIRTIO Models](models/virtio.md)
   * [OpenCores ETHOC](models/oc_ethoc.md)
