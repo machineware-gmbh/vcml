@@ -55,6 +55,7 @@ public:
         u32 interval;
         u64 mfindex;
         bool kicked;
+        u32 edtla;
         ring tr;
 
         void reset();
@@ -141,7 +142,7 @@ private:
     void send_tr_event(size_t intr, u32 ccode, u32 slotid, u32 ep, u64 addr);
     void send_port_event(size_t intr, u32 ccode, u64 portid);
 
-    u32 handle_transmit(u32 slotid, u32 epid, trb& cmd);
+    optional<u32> handle_transmit(u32 slotid, u32 epid, trb& cmd);
 
     void schedule_transfers();
     bool get_transfer(u32& slotid, u32& epid);

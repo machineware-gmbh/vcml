@@ -222,6 +222,27 @@ struct xep {
     u32 interval;
 };
 
+class nack_keyboard : public usb::keyboard
+{
+public:
+    size_t nacks;
+    size_t polls;
+
+    nack_keyboard(const sc_module_name& nm):
+        usb::keyboard(nm), nacks(0), polls(0) {}
+
+protected:
+    virtual usb_result get_data(u32 ep, u8* data, size_t len) override {
+        polls++;
+        if (nacks > 0) {
+            nacks--;
+            return USB_RESULT_NACK;
+        }
+
+        return usb::keyboard::get_data(ep, data, len);
+    }
+};
+
 class xhci_test : public test_base
 {
 public:
@@ -229,7 +250,7 @@ public:
     generic::memory mem;
 
     usb::xhci xhci;
-    usb::keyboard keyboard2;
+    nack_keyboard keyboard2;
     usb::keyboard keyboard3;
     usb::drive drive2;
     usb::hostdev hostdev;
@@ -315,6 +336,9 @@ public:
         add_test("configure", &xhci_test::test_configure);
         add_test("configure_errors", &xhci_test::test_configure_errors);
         add_test("interrupt_in", &xhci_test::test_interrupt_in);
+        add_test("nack", &xhci_test::test_nack);
+        add_test("nack_stop", &xhci_test::test_nack_stop);
+        add_test("detached", &xhci_test::test_detached);
         add_test("stop_endpoint", &xhci_test::test_stop_endpoint);
         add_test("bulk", &xhci_test::test_bulk);
         add_test("isochronous", &xhci_test::test_isochronous);
@@ -1618,6 +1642,119 @@ public:
 
         ev = transfer(d, 3, 0, 0, TRB_IOC, TRB_NOOP);
         EXPECT_EQ(trb_cc(ev), CC_SUCCESS);
+    }
+
+    void test_nack() {
+        start_xhci();
+        xdev d = address(PORT_KEYBOARD2, 64);
+        set_configuration(d, config_value(d));
+        EXPECT_EQ(configure(d, { { 3, EPT_INT_IN, 8, 3 } }), CC_SUCCESS);
+
+        u64 buf = alloc(8);
+        memset(ptr(buf), 0xff, 8);
+        keyboard2.nacks = 4;
+        keyboard2.polls = 0;
+        u64 addr = push(d.ep[3], buf, 8, trb_ctrl(TRB_NORMAL, TRB_IOC));
+        sc_time t1 = sc_time_stamp();
+        doorbell(d.slot, 3);
+        EXPECT_TRUE(no_event(0, sc_time(2500, SC_US)));
+        EXPECT_EQ(ep_state(d, 3), EPS_RUNNING);
+        EXPECT_EQ(keyboard2.polls, 3u);
+        EXPECT_EQ(get<u64>(buf), ~0ull);
+
+        trb ev = next_event();
+        sc_time t2 = sc_time_stamp();
+        EXPECT_EQ(trb_type(ev), EV_TRANSFER);
+        EXPECT_EQ(trb_cc(ev), CC_SUCCESS);
+        EXPECT_EQ(ev.parameter, addr);
+        EXPECT_GE(t2 - t1, sc_time(4, SC_MS));
+        EXPECT_LT(t2 - t1, sc_time(5, SC_MS));
+        EXPECT_EQ(keyboard2.nacks, 0u);
+        EXPECT_EQ(keyboard2.polls, 5u);
+        EXPECT_EQ(get<u64>(buf), 0u);
+        EXPECT_TRUE(no_event());
+        EXPECT_EQ(keyboard2.polls, 5u);
+
+        keyboard2.nacks = 2;
+        u64 first = push(d.ep[3], buf, 8, trb_ctrl(TRB_NORMAL, TRB_IOC));
+        u64 second = push(d.ep[3], buf, 8, trb_ctrl(TRB_NORMAL, TRB_IOC));
+        doorbell(d.slot, 3);
+        ev = next_event();
+        EXPECT_EQ(trb_cc(ev), CC_SUCCESS);
+        EXPECT_EQ(ev.parameter, first);
+        ev = next_event();
+        EXPECT_EQ(trb_cc(ev), CC_SUCCESS);
+        EXPECT_EQ(ev.parameter, second);
+        EXPECT_TRUE(no_event());
+
+        keyboard2.nacks = 0;
+        u8 config = 0;
+        keyboard2.nacks = 3;
+        xring& r = d.ep[1];
+        u64 cfg = alloc(8);
+        push(r, 0x0001000000000880ull, 8,
+             trb_ctrl(TRB_SETUP, TRB_IDT | 3 << 16));
+        push(r, cfg, 1, trb_ctrl(TRB_DATA, TRB_DIR_IN));
+        u64 status = push(r, 0, 0, trb_ctrl(TRB_STATUS, TRB_IOC));
+        doorbell(d.slot, 1);
+        ev = next_event();
+        EXPECT_EQ(trb_cc(ev), CC_SUCCESS);
+        EXPECT_EQ(ev.parameter, status);
+        config = get<u8>(cfg);
+        EXPECT_EQ(config, config_value(d));
+        EXPECT_EQ(ep_state(d, 1), EPS_RUNNING);
+    }
+
+    void test_nack_stop() {
+        start_xhci();
+        xdev d = address(PORT_KEYBOARD2, 64);
+        set_configuration(d, config_value(d));
+        EXPECT_EQ(configure(d, { { 3, EPT_INT_IN, 8, 3 } }), CC_SUCCESS);
+
+        u64 buf = alloc(8);
+        keyboard2.nacks = 1000;
+        u64 pending = push(d.ep[3], buf, 8, trb_ctrl(TRB_NORMAL, TRB_IOC));
+        doorbell(d.slot, 3);
+        EXPECT_TRUE(no_event(0, sc_time(3, SC_MS)));
+        EXPECT_EQ(command(CMD_STOP_EP, d.slot, 3), CC_SUCCESS);
+        EXPECT_EQ(ep_state(d, 3), EPS_STOPPED);
+        EXPECT_EQ(ep_deq(d, 3), pending | 1);
+
+        keyboard2.polls = 0;
+        EXPECT_TRUE(no_event(0, sc_time(3, SC_MS)));
+        EXPECT_EQ(keyboard2.polls, 0u);
+
+        keyboard2.nacks = 1;
+        doorbell(d.slot, 3);
+        trb ev = next_event();
+        EXPECT_EQ(trb_type(ev), EV_TRANSFER);
+        EXPECT_EQ(trb_cc(ev), CC_SUCCESS);
+        EXPECT_EQ(ev.parameter, pending);
+        EXPECT_EQ(keyboard2.polls, 2u);
+        EXPECT_EQ(ep_state(d, 3), EPS_RUNNING);
+    }
+
+    void test_detached() {
+        start_xhci();
+        xdev d = address(PORT_KEYBOARD2, 64);
+        set_configuration(d, config_value(d));
+        EXPECT_EQ(configure(d, { { 3, EPT_INT_IN, 8, 3 } }), CC_SUCCESS);
+
+        attach(keyboard2, false);
+        trb ev = next_event();
+        EXPECT_EQ(trb_type(ev), EV_PORT_STATUS);
+
+        u64 buf = alloc(8);
+        keyboard2.polls = 0;
+        ev = transfer(d, 3, buf, 8);
+        EXPECT_EQ(trb_cc(ev), CC_TRANSACTION);
+        EXPECT_EQ(ep_state(d, 3), EPS_HALTED);
+        EXPECT_EQ(keyboard2.polls, 0u);
+        EXPECT_TRUE(no_event());
+
+        attach(keyboard2, true);
+        ev = next_event();
+        EXPECT_EQ(trb_type(ev), EV_PORT_STATUS);
     }
 
     void test_stop_endpoint() {

@@ -685,6 +685,7 @@ void xhci::endpoint::reset() {
     interval = 0;
     mfindex = 0;
     kicked = false;
+    edtla = 0;
     state = EP_DISABLED;
 }
 
@@ -1079,7 +1080,7 @@ void xhci::send_port_event(size_t intr, u32 ccode, u64 portid) {
     send_event(intr, event);
 }
 
-u32 xhci::handle_transmit(u32 slotid, u32 epid, trb& cmd) {
+optional<u32> xhci::handle_transmit(u32 slotid, u32 epid, trb& cmd) {
     auto slot = m_slots + slotid;
     auto ep = slot->endpoints + epid;
     VCML_ERROR_ON(ep->state != EP_RUNNING, "ep%u not running", epid);
@@ -1100,6 +1101,8 @@ u32 xhci::handle_transmit(u32 slotid, u32 epid, trb& cmd) {
         if (dirin) {
             auto packet = usb_packet_in(slotid, epno, buf.data(), buf.size());
             usb_out[slot->port].send(packet);
+            if (packet.result == USB_RESULT_NACK && off == 0)
+                return std::nullopt;
             if (failed(packet))
                 return usb_packet_ccode(packet);
             if (failed(dma.write(addr + off, buf.data(), buf.size())))
@@ -1116,6 +1119,8 @@ u32 xhci::handle_transmit(u32 slotid, u32 epid, trb& cmd) {
 
             auto packet = usb_packet_out(slotid, epno, buf.data(), buf.size());
             usb_out[slot->port].send(packet);
+            if (packet.result == USB_RESULT_NACK && off == 0)
+                return std::nullopt;
             if (failed(packet))
                 return usb_packet_ccode(packet);
         }
@@ -1170,7 +1175,9 @@ void xhci::run_transfer(u32 slotid, u32 epid) {
         return;
     }
 
-    u32 edtla = 0;
+    u32 edtla = ep->edtla;
+    ep->edtla = 0;
+
     while (ep->state == EP_RUNNING) {
         trb request;
         u64 dequeue = ep->tr.dequeue;
@@ -1195,6 +1202,7 @@ void xhci::run_transfer(u32 slotid, u32 epid) {
 
         u32 type = get_trb_type(request);
         u32 code = TRB_CC_SUCCESS;
+        bool nack = false;
 
         log_debug("running transfer %s (0x%llx) for slot%u.ep%u from 0x%llx",
                   trb_type_str(type), request.parameter, slotid, epid,
@@ -1211,7 +1219,9 @@ void xhci::run_transfer(u32 slotid, u32 epid) {
         }
 
         case TRB_TR_DATA: {
-            code = handle_transmit(slotid, 0, request);
+            auto result = handle_transmit(slotid, 0, request);
+            code = result.value_or(TRB_CC_SUCCESS);
+            nack = !result;
             break;
         }
 
@@ -1231,7 +1241,9 @@ void xhci::run_transfer(u32 slotid, u32 epid) {
 
         case TRB_TR_ISOCH:
         case TRB_TR_NORMAL: {
-            code = handle_transmit(slotid, epid, request);
+            auto result = handle_transmit(slotid, epid, request);
+            code = result.value_or(TRB_CC_SUCCESS);
+            nack = !result;
             break;
         }
 
@@ -1260,6 +1272,14 @@ void xhci::run_transfer(u32 slotid, u32 epid) {
             log_warn("unexpected trb: %s", trb_type_str(type));
             code = TRB_CC_TRB_ERROR;
             break;
+        }
+
+        if (nack) {
+            ep->tr.dequeue = dequeue;
+            ep->edtla = edtla;
+            ep->mfindex = get_mfindex() + max(ep->interval, 1u);
+            ep->kicked = true;
+            return;
         }
 
         bool data = type == TRB_TR_DATA || type == TRB_TR_NORMAL ||
@@ -1741,6 +1761,7 @@ u32 xhci::cmd_set_tr_dequeue_pointer(trb& cmd, u32& slotid) {
 
     ep->tr.dequeue = addr;
     ep->tr.ccs = ccs;
+    ep->edtla = 0;
 
     return update_endpoint(slotid, epid - 1, EP_STOPPED);
 }
