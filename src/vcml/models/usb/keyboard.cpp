@@ -287,7 +287,7 @@ usb_result keyboard::get_data(u32 ep, u8* data, size_t len) {
 
     if (ep != 1) {
         log_error("invalid endpoint contacted: %u", ep);
-        return USB_RESULT_NACK;
+        return USB_RESULT_STALL;
     }
 
     if (len != 8) {

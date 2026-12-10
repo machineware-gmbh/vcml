@@ -373,7 +373,7 @@ public:
         EXPECT_FALSE(host_out.is_attached());
 
         vector<u8> data;
-        EXPECT_EQ(stim3.in(1, data, 8), USB_RESULT_NACK);
+        EXPECT_EQ(stim3.in(1, data, 8), USB_RESULT_NODEV);
 
         std::stringstream ss;
         EXPECT_TRUE(dev3.execute("usb_attach", ss));

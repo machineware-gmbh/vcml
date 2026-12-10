@@ -166,12 +166,12 @@ public:
         vector<u8> data;
         EXPECT_EQ(stim.setup(USB_REQ_IN | USB_REQ_GET_DESCRIPTOR,
                              USB_DT_DEVICE << 8, 0, 18),
-                  USB_RESULT_NACK);
-        EXPECT_EQ(stim.in(0, data, 8), USB_RESULT_NACK);
-        EXPECT_EQ(stim.out(0, data), USB_RESULT_NACK);
-        EXPECT_EQ(stim.in(1, data, 64), USB_RESULT_NACK);
-        EXPECT_EQ(stim.out(2, data), USB_RESULT_NACK);
-        EXPECT_EQ(stim.set_address(1), USB_RESULT_NACK);
+                  USB_RESULT_NODEV);
+        EXPECT_EQ(stim.in(0, data, 8), USB_RESULT_NODEV);
+        EXPECT_EQ(stim.out(0, data), USB_RESULT_NODEV);
+        EXPECT_EQ(stim.in(1, data, 64), USB_RESULT_NODEV);
+        EXPECT_EQ(stim.out(2, data), USB_RESULT_NODEV);
+        EXPECT_EQ(stim.set_address(1), USB_RESULT_NODEV);
         EXPECT_EQ(stim.addr, 0u);
 
         for (usb::hostdev* dev : { &unconfigured, &nodev, &nodev_props }) {

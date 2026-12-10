@@ -315,7 +315,7 @@ public:
         usb_out.send(p);
         usb_out.reset_device();
         usb_out.reset_endpoint(10);
-        EXPECT_EQ(p.result, USB_RESULT_NACK);
+        EXPECT_EQ(p.result, USB_RESULT_NODEV);
 
         // attach and re-send
         EXPECT_CALL(*this, usb_attach(usb_match_socket("usb_out")));

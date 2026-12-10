@@ -153,7 +153,7 @@ void usb_target_socket::usb_transport(usb_packet& p) {
     if (is_attached())
         m_dev->usb_transport(*this, p);
     else
-        p.result = USB_RESULT_NACK;
+        p.result = USB_RESULT_NODEV;
     trace_bw(p);
 }
 
