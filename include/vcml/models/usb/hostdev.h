@@ -22,6 +22,7 @@
 struct libusb_context;
 struct libusb_device;
 struct libusb_device_handle;
+struct libusb_transfer;
 
 namespace vcml {
 namespace usb {
@@ -36,6 +37,16 @@ private:
         bool detached;
         bool claimed;
     } m_ifs[16];
+
+    struct hostdev_transfer {
+        enum { IDLE, PENDING, DONE } state;
+        struct libusb_transfer* xfer;
+        vector<u8> buffer;
+    } m_xfers[16];
+
+    usb_result submit_transfer(u32 ep, size_t len);
+    void cancel_transfers();
+    void handle_events();
 
     void init_device();
     usb_result set_config(int i);

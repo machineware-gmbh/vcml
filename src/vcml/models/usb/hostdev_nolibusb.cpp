@@ -22,6 +22,7 @@ hostdev::hostdev(const sc_module_name& nm, u32 bus, u32 addr):
     m_device(),
     m_handle(),
     m_ifs(),
+    m_xfers(),
     hostbus("hostbus", bus),
     hostaddr("hostaddr", addr),
     usb_in("usb_in") {
@@ -31,6 +32,7 @@ hostdev::hostdev(const sc_module_name& nm, u32 bus, u32 addr):
     (void)m_device;
     (void)m_handle;
     (void)m_ifs;
+    (void)m_xfers;
 }
 
 usb_result hostdev::set_config(int config) {
