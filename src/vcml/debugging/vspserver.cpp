@@ -188,7 +188,8 @@ static void list_xml(ostream& os) {
 
     for (auto tgt : debugging::target::all()) {
         os << "<target arch=\"" << xml_escape(tgt->arch_safe()) << "\""
-           << " group=\"" << xml_escape(tgt->target_group()) << "\">"
+           << " group=\"" << xml_escape(tgt->target_group()) << "\""
+           << " host=\"" << xml_escape(tgt->target_host().name()) << "\">"
            << xml_escape(tgt->target_name()) << "</target>";
     }
 
@@ -285,7 +286,9 @@ static void list_json(ostream& os) {
         auto* target = debugging::target::all()[i];
         os << "{\"name\":\"" << json_escape(target->target_name()) << "\","
            << "\"arch\":\"" << json_escape(target->arch_safe()) << "\","
-           << "\"group\":\"" << json_escape(target->target_group()) << "\"}";
+           << "\"group\":\"" << json_escape(target->target_group()) << "\","
+           << "\"host\":\"" << json_escape(target->target_host().name())
+           << "\"}";
         if (i < debugging::target::all().size() - 1)
             os << ",";
     }
