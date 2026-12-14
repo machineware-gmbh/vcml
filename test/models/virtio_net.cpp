@@ -105,6 +105,7 @@ public:
         add_test("transmit_errors", &virtio_net_stim::test_transmit_errors);
         add_test("receive", &virtio_net_stim::test_receive);
         add_test("receive_errors", &virtio_net_stim::test_receive_errors);
+        add_test("inactive", &virtio_net_stim::test_inactive);
         add_test("filter", &virtio_net_stim::test_filter);
         add_test("mac_address", &virtio_net_stim::test_mac_address);
         add_test("mac_table", &virtio_net_stim::test_mac_table);
@@ -206,10 +207,15 @@ public:
 
     void settle() { wait(sc_time(1, SC_US)); }
 
+    void activate() {
+        stim.identify();
+        EXPECT_TRUE(stim.virtio_out->write_features(EXPECTED_FEATURES));
+    }
+
     void prepare() {
         settle();
         stim.clear();
-        stim.identify();
+        activate();
         sent.clear();
     }
 
@@ -401,6 +407,19 @@ public:
         EXPECT_TRUE(receive(frame));
     }
 
+    void test_inactive() {
+        settle();
+        stim.clear();
+        stim.identify();
+        sent.clear();
+
+        // frames are dropped until a driver has negotiated its features
+        EXPECT_FALSE(receive(make_frame(mac, 64, 1)));
+        EXPECT_FALSE(receive(make_frame(broadcast, 64, 2)));
+        EXPECT_TRUE(stim.virtio_out->write_features(EXPECTED_FEATURES));
+        EXPECT_TRUE(receive(make_frame(mac, 64, 3)));
+    }
+
     void test_filter() {
         prepare();
         EXPECT_TRUE(receive(make_frame(mac, 64, 1)));
@@ -441,7 +460,7 @@ public:
         EXPECT_FALSE(receive(make_frame(other, 64, 20)));
 
         EXPECT_EQ(control({ CTRL_RX, CTRL_RX_PROMISC, 1 }), CTRL_OK);
-        stim.identify();
+        activate();
         EXPECT_FALSE(receive(make_frame(other, 64, 21)));
     }
 
@@ -459,7 +478,7 @@ public:
         EXPECT_TRUE(receive(make_frame(other, 64, 1)));
         EXPECT_FALSE(receive(make_frame(mac, 64, 2)));
 
-        stim.identify();
+        activate();
         EXPECT_TRUE(receive(make_frame(mac, 64, 3)));
         EXPECT_FALSE(receive(make_frame(other, 64, 4)));
     }
