@@ -27,6 +27,13 @@ public:
 
     riscv::plic plic;
 
+    tlm_initiator_socket out_narrow;
+    gpio_target_socket irqt_narrow;
+    gpio_initiator_socket irqs1_narrow;
+    gpio_initiator_socket irqs2_narrow;
+
+    riscv::plic plic_narrow;
+
     plic_stim(const sc_module_name& nm):
         test_base(nm),
         out("out"),
@@ -37,7 +44,12 @@ public:
         irqs3("irqs3"),
         irqs33("irqs33"),
         irqt1_edges(),
-        plic("PLIC") {
+        plic("PLIC"),
+        out_narrow("out_narrow"),
+        irqt_narrow("irqt_narrow"),
+        irqs1_narrow("irqs1_narrow"),
+        irqs2_narrow("irqs2_narrow"),
+        plic_narrow("PLIC_NARROW") {
         clk.bind(plic.clk);
         rst.bind(plic.rst);
 
@@ -51,12 +63,23 @@ public:
         irqs3.bind(plic.irqs[3]);
         irqs33.bind(plic.irqs[33]);
 
+        clk.bind(plic_narrow.clk);
+        rst.bind(plic_narrow.rst);
+
+        out_narrow.bind(plic_narrow.in);
+
+        plic_narrow.irqt[0].bind(irqt_narrow);
+
+        irqs1_narrow.bind(plic_narrow.irqs[1]);
+        irqs2_narrow.bind(plic_narrow.irqs[2]);
+
         add_test("strings", &plic_stim::test_strings);
         add_test("reset", &plic_stim::test_reset);
         add_test("claim", &plic_stim::test_claim);
         add_test("glitch", &plic_stim::test_glitch);
         add_test("pending", &plic_stim::test_pending);
         add_test("edge", &plic_stim::test_edge);
+        add_test("priority", &plic_stim::test_priority);
         add_test("irq_reset", &plic_stim::test_irq_reset);
     }
 
@@ -233,11 +256,59 @@ public:
         wait(SC_ZERO_TIME);
         EXPECT_FALSE(irqt1.read()) << "irqs3 pending again after complete";
     }
+
+    void test_priority() {
+        u32 val;
+
+        // test that all priority bits are implemented by default
+        EXPECT_OK(out.writew(0x000004, ~0u)); // irq 1 priority
+        EXPECT_OK(out.readw(0x000004, val));
+        EXPECT_EQ(val, ~0u) << "irq 1 priority truncated";
+        EXPECT_OK(out.writew(0x201000, ~0u)); // context 1 threshold
+        EXPECT_OK(out.readw(0x201000, val));
+        EXPECT_EQ(val, ~0u) << "context 1 threshold truncated";
+
+        // test that priority_bits limits priorities and thresholds
+        EXPECT_OK(out_narrow.writew(0x000004, ~0u)); // irq 1 priority
+        EXPECT_OK(out_narrow.readw(0x000004, val));
+        EXPECT_EQ(val, 7) << "irq 1 priority not truncated to 3 bits";
+        EXPECT_OK(out_narrow.writew(0x200000, ~0u)); // context 0 threshold
+        EXPECT_OK(out_narrow.readw(0x200000, val));
+        EXPECT_EQ(val, 7) << "context 0 threshold not truncated to 3 bits";
+
+        // test that arbitration uses the truncated priorities
+        EXPECT_OK(out_narrow.writew(0x200000, 0u));  // context 0 threshold
+        EXPECT_OK(out_narrow.writew(0x000004, 5u));  // irq 1 priority
+        EXPECT_OK(out_narrow.writew(0x000008, 10u)); // irq 2 priority
+        EXPECT_OK(out_narrow.readw(0x000008, val));
+        EXPECT_EQ(val, 2) << "irq 2 priority not truncated to 3 bits";
+        EXPECT_OK(out_narrow.writew(0x002000, 6u)); // enable irq1+2 on ctx 0
+
+        irqs1_narrow.write(true);
+        irqs2_narrow.write(true);
+        wait(SC_ZERO_TIME);
+        EXPECT_TRUE(irqt_narrow.read()) << "irqt not received";
+
+        u32 claim1, claim2;
+        EXPECT_OK(out_narrow.readw(0x200004, claim1)) << "cannot read CLAIM";
+        EXPECT_OK(out_narrow.readw(0x200004, claim2)) << "cannot read CLAIM";
+        EXPECT_EQ(claim1, 1) << "irqs1 should have been claimed first";
+        EXPECT_EQ(claim2, 2) << "irqs2 should have been claimed second";
+
+        irqs1_narrow.write(false);
+        irqs2_narrow.write(false);
+        wait(SC_ZERO_TIME);
+        EXPECT_OK(out_narrow.writew(0x200004, claim1)) << "cannot complete";
+        EXPECT_OK(out_narrow.writew(0x200004, claim2)) << "cannot complete";
+        wait(SC_ZERO_TIME);
+        EXPECT_FALSE(irqt_narrow.read()) << "irqt not cleared";
+    }
 };
 
 TEST(plic, plic) {
     vcml::broker broker("test");
     broker.define("STIM.PLIC.edge_irqs", "3");
+    broker.define("STIM.PLIC_NARROW.priority_bits", "3");
 
     plic_stim stim("STIM");
     sc_core::sc_start();

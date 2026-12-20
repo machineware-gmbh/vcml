@@ -16,6 +16,7 @@ This model has the following properties:
 | `allow_dmi`     | `bool`      | `true`     | Ignored                       |
 | `loglvl`        | `log_level` | `info`     | Logging threshold             |
 | `trace_errors`  | `bool`      | `false`    | Report TLM errors             |
+| `priority_bits` | `size_t`    | `32`       | Implemented priority bits     |
 
 The properties `loglvl` and `trace_errors` require [`loggers`](../logging.md).
 

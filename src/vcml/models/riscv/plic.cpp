@@ -134,7 +134,7 @@ u32 plic::read_claim(size_t ctxno) {
 }
 
 void plic::write_priority(u32 value, size_t irqno) {
-    priority[irqno] = value;
+    priority[irqno] = value & bitmask(priority_bits);
     update();
 }
 
@@ -146,7 +146,7 @@ void plic::write_enabled(u32 value, size_t regno) {
 }
 
 void plic::write_threshold(u32 value, size_t ctxno) {
-    m_contexts[ctxno]->threshold = value;
+    m_contexts[ctxno]->threshold = value & bitmask(priority_bits);
     update();
 }
 
@@ -192,9 +192,13 @@ plic::plic(const sc_module_name& nm):
     priority("priority", 0x0, 0),
     pending("pending", 0x1000, 0),
     edge_irqs("edge_irqs"),
+    priority_bits("priority_bits", 32),
     irqs("irqs"),
     irqt("irqt"),
     in("in") {
+    VCML_ERROR_ON(priority_bits < 1 || priority_bits > 32,
+                  "invalid number of priority bits: %zu", priority_bits.get());
+
     priority.allow_read_write();
     priority.on_write(&plic::write_priority);
 
