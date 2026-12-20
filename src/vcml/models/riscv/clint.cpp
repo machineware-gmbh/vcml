@@ -15,7 +15,8 @@ namespace riscv {
 
 u64 clint::get_cycles() const {
     sc_time delta = sc_time_stamp() - m_time_reset;
-    return delta / clock_cycle();
+    u64 cycles = delta / clock_cycle();
+    return cycles + m_time_offset;
 }
 
 u32 clint::read_msip(size_t hart) {
@@ -50,6 +51,12 @@ u64 clint::read_mtime() {
     return get_cycles();
 }
 
+void clint::write_mtime(u64 val) {
+    mtime = val;
+    m_time_offset += val - get_cycles();
+    update_timer();
+}
+
 void clint::update_timer() {
     u64 mtime = get_cycles();
 
@@ -70,6 +77,7 @@ void clint::update_timer() {
 clint::clint(const sc_module_name& nm):
     peripheral(nm),
     m_time_reset(),
+    m_time_offset(),
     m_trigger("triggerev"),
     msip("msip", 0x0000, 0),
     mtimecmp("mtimecmp", 0x4000, 0),
@@ -86,9 +94,10 @@ clint::clint(const sc_module_name& nm):
     mtimecmp.allow_read_write();
     mtimecmp.on_write(&clint::write_mtimecmp);
 
-    mtime.sync_on_read();
-    mtime.allow_read_only();
+    mtime.sync_always();
+    mtime.allow_read_write();
     mtime.on_read(&clint::read_mtime);
+    mtime.on_write(&clint::write_mtime);
 
     SC_HAS_PROCESS(clint);
     SC_METHOD(update_timer);
@@ -104,6 +113,7 @@ void clint::reset() {
     peripheral::reset();
 
     m_time_reset = sc_time_stamp();
+    m_time_offset = 0;
     m_trigger.cancel();
 
     for (auto& it : irq_sw)

@@ -27,6 +27,7 @@ class clint : public peripheral
 {
 private:
     sc_time m_time_reset;
+    u64 m_time_offset;
     sc_event m_trigger;
 
     u64 get_cycles() const;
@@ -35,6 +36,7 @@ private:
     void write_msip(u32 val, size_t hart);
     void write_mtimecmp(u64 val, size_t hart);
     u64 read_mtime();
+    void write_mtime(u64 val);
 
     void update_timer();
 
