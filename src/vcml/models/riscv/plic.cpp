@@ -103,9 +103,6 @@ u32 plic::read_pending(size_t regno) {
             pending |= (1u << irqno);
     }
 
-    if (regno == 0)
-        pending |= ~1u;
-
     return pending;
 }
 
