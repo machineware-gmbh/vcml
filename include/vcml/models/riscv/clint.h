@@ -26,15 +26,18 @@ namespace riscv {
 class clint : public peripheral
 {
 private:
-    sc_time m_time_reset;
+    sc_time m_time_update;
+    u64 m_time_offset;
     sc_event m_trigger;
 
     u64 get_cycles() const;
+    void set_cycles(u64 val);
 
     u32 read_msip(size_t hart);
     void write_msip(u32 val, size_t hart);
     void write_mtimecmp(u64 val, size_t hart);
     u64 read_mtime();
+    void write_mtime(u64 val);
 
     void update_timer();
 

@@ -44,6 +44,7 @@ public:
         add_test("strings", &clint_stim::test_strings);
         add_test("reset", &clint_stim::test_reset);
         add_test("timer", &clint_stim::test_timer);
+        add_test("mtime", &clint_stim::test_mtime);
         add_test("swi", &clint_stim::test_swi);
         add_test("irq_reset", &clint_stim::test_irq_reset);
     }
@@ -104,6 +105,49 @@ public:
         wait(SC_ZERO_TIME);
         ASSERT_TRUE(irq_timer_0.read()) << "IRQ_TIMER_0 not triggered";
         ASSERT_TRUE(irq_timer_1.read()) << "IRQ_TIMER_1 not triggered";
+    }
+
+    void test_mtime() {
+        // test that mtime can be written and continues counting
+        u64 mtime;
+        ASSERT_OK(out.writew(0xbff8, 0x1000ul)) << "cannot write mtime";
+        ASSERT_OK(out.readw(0xbff8, mtime)) << "cannot read mtime";
+        EXPECT_EQ(mtime, 0x1000) << "mtime holds wrong value";
+        wait(clock_cycles(100));
+        ASSERT_OK(out.readw(0xbff8, mtime)) << "cannot read mtime";
+        EXPECT_EQ(mtime, 0x1000 + 100) << "mtime not counting after write";
+
+        // test that the timer irq follows a write to mtime
+        ASSERT_OK(out.writew(0x4000, 0x2000ul)) << "cannot write mtimecmp0";
+        wait(SC_ZERO_TIME);
+        EXPECT_FALSE(irq_timer_0.read()) << "IRQ_TIMER_0 triggered early";
+        ASSERT_OK(out.writew(0xbff8, 0x2000ul - 10)) << "cannot write mtime";
+        wait(clock_cycles(9));
+        wait(SC_ZERO_TIME);
+        EXPECT_FALSE(irq_timer_0.read()) << "IRQ_TIMER_0 triggered early";
+        wait(clock_cycles(1));
+        wait(SC_ZERO_TIME);
+        EXPECT_TRUE(irq_timer_0.read()) << "IRQ_TIMER_0 not triggered";
+        ASSERT_OK(out.writew(0xbff8, 0ul)) << "cannot write mtime";
+        wait(SC_ZERO_TIME);
+        EXPECT_FALSE(irq_timer_0.read()) << "IRQ_TIMER_0 not cleared";
+        ASSERT_OK(out.writew(0x4000, ~0ul)) << "cannot write mtimecmp0";
+
+        // test that mtime continues counting after it has been set back
+        wait(clock_cycles(20));
+        ASSERT_OK(out.readw(0xbff8, mtime)) << "cannot read mtime";
+        EXPECT_EQ(mtime, 20) << "mtime not counting after being set back";
+
+        // test that mtime can be written in two halves
+        ASSERT_OK(out.writew(0xbff8, 5u)) << "cannot write mtime low";
+        ASSERT_OK(out.writew(0xbffc, 7u)) << "cannot write mtime high";
+        ASSERT_OK(out.readw(0xbff8, mtime)) << "cannot read mtime";
+        EXPECT_EQ(mtime, 0x700000005) << "mtime holds wrong value";
+
+        // test that a reset restarts mtime from zero
+        clint.reset();
+        ASSERT_OK(out.readw(0xbff8, mtime)) << "cannot read mtime";
+        EXPECT_EQ(mtime, 0) << "mtime not reset";
     }
 
     void test_swi() {

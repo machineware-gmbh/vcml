@@ -57,7 +57,7 @@ The model exposes the following memory mapped registers:
 |`MTIMECMP_1`   |`0x0004008`|  R/W   | 64bit   | Hart 1 timer compare value   |
 | ...           | ...       |  ...   | ...     | ...                          |
 |`MTIMECMP_4094`|`0x000bff0`|  R/W   | 64bit   | Hart 4094 time compare value |
-|`MTIME`        |`0x000bff8`|  R     | 64bit   | Current time counter         |
+|`MTIME`        |`0x000bff8`|  R/W   | 64bit   | Current time counter         |
 
 ----
 Documentation updated January 2020
