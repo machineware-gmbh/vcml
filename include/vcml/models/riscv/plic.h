@@ -75,6 +75,7 @@ public:
     reg<u32, NIRQ / 32> pending;
 
     property<vector<size_t>> edge_irqs;
+    property<size_t> priority_bits;
 
     gpio_target_array<NIRQ> irqs;
     gpio_initiator_array<NCTX> irqt;
