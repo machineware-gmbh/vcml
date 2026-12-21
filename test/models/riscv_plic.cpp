@@ -189,6 +189,13 @@ public:
     void test_pending() {
         enable_irqs();
 
+        // test that nothing is reported while no irq is pending
+        vcml::u32 pending;
+        EXPECT_OK(out.readw(0x001000, pending)) << "cannot read PENDING0";
+        EXPECT_EQ(pending, 0) << "irqs reported though none are pending";
+        EXPECT_OK(out.readw(0x001004, pending)) << "cannot read PENDING1";
+        EXPECT_EQ(pending, 0) << "irqs reported though none are pending";
+
         // test that pending reports an irq above 31 against its own claim
         EXPECT_OK(out.writew(0x000084, 1u)); // irq 33 priority
         EXPECT_OK(out.writew(0x002084, 2u)); // enable irq 33 on ctx 1
@@ -197,11 +204,17 @@ public:
         irqs33.write(true);
         wait(SC_ZERO_TIME);
 
+        EXPECT_OK(out.readw(0x001000, pending)) << "cannot read PENDING0";
+        EXPECT_EQ(pending, bit(1)) << "only irqs1 should be pending";
+        EXPECT_OK(out.readw(0x001004, pending)) << "cannot read PENDING1";
+        EXPECT_EQ(pending, bit(1)) << "only irqs33 should be pending";
+
         u32 claim;
         EXPECT_OK(out.readw(0x201004, claim)) << "cannot read CTX1_CLAIM";
         EXPECT_EQ(claim, 1) << "irqs1 should have been claimed";
 
-        vcml::u32 pending;
+        EXPECT_OK(out.readw(0x001000, pending)) << "cannot read PENDING0";
+        EXPECT_EQ(pending, 0) << "irqs1 still pending though claimed";
         EXPECT_OK(out.readw(0x001004, pending)) << "cannot read PENDING1";
         EXPECT_EQ(pending, bit(1)) << "irqs33 masked by the claim of irq 1";
 
