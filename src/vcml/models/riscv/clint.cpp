@@ -14,9 +14,14 @@ namespace vcml {
 namespace riscv {
 
 u64 clint::get_cycles() const {
-    sc_time delta = sc_time_stamp() - m_time_reset;
+    sc_time delta = sc_time_stamp() - m_time_update;
     u64 cycles = delta / clock_cycle();
     return cycles + m_time_offset;
+}
+
+void clint::set_cycles(u64 val) {
+    m_time_update = sc_time_stamp();
+    m_time_offset = val;
 }
 
 u32 clint::read_msip(size_t hart) {
@@ -53,7 +58,7 @@ u64 clint::read_mtime() {
 
 void clint::write_mtime(u64 val) {
     mtime = val;
-    m_time_offset += val - get_cycles();
+    set_cycles(val);
     update_timer();
 }
 
@@ -76,7 +81,7 @@ void clint::update_timer() {
 
 clint::clint(const sc_module_name& nm):
     peripheral(nm),
-    m_time_reset(),
+    m_time_update(),
     m_time_offset(),
     m_trigger("triggerev"),
     msip("msip", 0x0000, 0),
@@ -112,8 +117,7 @@ clint::~clint() {
 void clint::reset() {
     peripheral::reset();
 
-    m_time_reset = sc_time_stamp();
-    m_time_offset = 0;
+    set_cycles(0);
     m_trigger.cancel();
 
     for (auto& it : irq_sw)
