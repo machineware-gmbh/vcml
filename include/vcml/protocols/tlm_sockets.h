@@ -294,6 +294,7 @@ private:
     sc_event* m_free_ev;
     tlm_dmi_cache* m_dmi_cache;
     tlm_exmon m_exmon;
+    optional<u64> m_buslock;
     tlm_initiator_stub* m_stub;
     tlm_host* m_host;
     module* m_parent;

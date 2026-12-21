@@ -291,9 +291,19 @@ bool tlm_target_socket::get_dmi_ptr_int(tlm_generic_payload& tx, tlm_dmi& d) {
 void tlm_target_socket::b_transport(tlm_generic_payload& tx, sc_time& dt) {
     trace_fw(tx, dt);
 
-    int self = m_next++;
-    while (self != m_curr)
-        wait_free();
+    bool owner = m_buslock == tx_cpuid(tx);
+    if (!owner) {
+        int self = m_next++;
+        while (self != m_curr || m_buslock)
+            wait_free();
+    }
+
+    if (tx_is_lock(tx)) {
+        m_buslock = tx_cpuid(tx);
+        (*this)->invalidate_direct_mem_ptr(0, ~0ull);
+    } else if (owner) {
+        m_buslock.reset();
+    }
 
     m_payload = &tx;
     m_sideband = tx_get_sbi(tx);
@@ -301,7 +311,8 @@ void tlm_target_socket::b_transport(tlm_generic_payload& tx, sc_time& dt) {
     tx.set_dmi_allowed(false);
 
     tlm_dmi dmi;
-    if (allow_dmi && m_dmi_cache && m_dmi_cache->lookup(tx, dmi)) {
+    if (allow_dmi && !m_buslock && m_dmi_cache &&
+        m_dmi_cache->lookup(tx, dmi)) {
         if (tx_is_excl(tx) && tx.is_read()) {
             u64 lo = tx.get_address();
             u64 hi = lo + tx_size(tx) - 1;
@@ -316,7 +327,8 @@ void tlm_target_socket::b_transport(tlm_generic_payload& tx, sc_time& dt) {
     else
         tx.set_response_status(TLM_OK_RESPONSE);
 
-    m_curr++;
+    if (!owner)
+        m_curr++;
     if (m_free_ev)
         m_free_ev->notify();
 
@@ -343,7 +355,7 @@ bool tlm_target_socket::get_dmi_ptr(tlm_generic_payload& tx, tlm_dmi& dmi) {
     dmi.set_start_address(0);
     dmi.set_end_address((sc_dt::uint64)-1);
 
-    if (!allow_dmi)
+    if (!allow_dmi || m_buslock)
         return false;
 
     if (!(m_dmi_cache && m_dmi_cache->lookup(tx, dmi)) &&
@@ -363,6 +375,7 @@ tlm_target_socket::tlm_target_socket(const char* nm, address_space a):
     m_free_ev(nullptr),
     m_dmi_cache(nullptr),
     m_exmon(),
+    m_buslock(),
     m_stub(nullptr),
     m_host(hierarchy_search<tlm_host>()),
     m_parent(hierarchy_search<module>()),
