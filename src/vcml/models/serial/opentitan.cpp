@@ -102,7 +102,6 @@ size_t opentitan::rx_watermark() const {
     }
 }
 
-
 size_t opentitan::tx_watermark() const {
     u32 val = get_field<FIFO_CTRL_TXILVL>(fifo_ctrl);
     switch (val) {
@@ -153,24 +152,15 @@ void opentitan::update_rx() {
 }
 
 void opentitan::update_irq() {
-    if (((intr_enable & intr_state) | intr_test) & INTR_TX_WATERMARK)
-        tx_watermark_irq = true;
-    if (((intr_enable & intr_state) | intr_test) & INTR_RX_WATERMARK)
-        rx_watermark_irq = true;
-    if (((intr_enable & intr_state) | intr_test) & INTR_TX_DONE)
-        tx_done_irq = true;
-    if (((intr_enable & intr_state) | intr_test) & INTR_RX_OVERFLOW)
-        rx_overflow_irq = true;
-    if (((intr_enable & intr_state) | intr_test) & INTR_RX_FRAME_ERR)
-        rx_frame_err_irq = true;
-    if (((intr_enable & intr_state) | intr_test) & INTR_RX_BREAK_ERR)
-        rx_break_err_irq = true;
-    if (((intr_enable & intr_state) | intr_test) & INTR_RX_TIMEOUT)
-        rx_timeout_irq = true;
-    if (((intr_enable & intr_state) | intr_test) & INTR_RX_PARITY_ERR)
-        rx_parity_irq = true;
-    if (((intr_enable & intr_state) | intr_test) & INTR_TX_EMPTY)
-        tx_empty_irq = true;
+    tx_watermark_irq = intr_enable & intr_state & INTR_TX_WATERMARK;
+    rx_watermark_irq = intr_enable & intr_state & INTR_RX_WATERMARK;
+    tx_done_irq = intr_enable & intr_state & INTR_TX_DONE;
+    rx_overflow_irq = intr_enable & intr_state & INTR_RX_OVERFLOW;
+    rx_frame_err_irq = intr_enable & intr_state & INTR_RX_FRAME_ERR;
+    rx_break_err_irq = intr_enable & intr_state & INTR_RX_BREAK_ERR;
+    rx_timeout_irq = intr_enable & intr_state & INTR_RX_TIMEOUT;
+    rx_parity_irq = intr_enable & intr_state & INTR_RX_PARITY_ERR;
+    tx_empty_irq = intr_enable & intr_state & INTR_TX_EMPTY;
 }
 
 void opentitan::tx_thread() {
@@ -184,6 +174,23 @@ void opentitan::tx_thread() {
     }
 }
 
+void opentitan::write_intr_state(u32 val) {
+    if (INTR_TX_DONE & val)
+        intr_state.set_bit<INTR_TX_DONE>(false);
+    if (INTR_RX_OVERFLOW & val)
+        intr_state.set_bit<INTR_RX_OVERFLOW>(false);
+    if (INTR_RX_FRAME_ERR & val)
+        intr_state.set_bit<INTR_RX_FRAME_ERR>(false);
+    if (INTR_RX_BREAK_ERR & val)
+        intr_state.set_bit<INTR_RX_BREAK_ERR>(false);
+    if (INTR_RX_TIMEOUT & val)
+        intr_state.set_bit<INTR_RX_TIMEOUT>(false);
+    if (INTR_RX_PARITY_ERR & val)
+        intr_state.set_bit<INTR_RX_PARITY_ERR>(false);
+
+    update_irq();
+}
+
 void opentitan::write_intr_enable(u32 val) {
     intr_enable = val & 0x1ffu;
     update_irq();
@@ -191,6 +198,7 @@ void opentitan::write_intr_enable(u32 val) {
 
 void opentitan::write_intr_test(u32 val) {
     intr_test = val & 0x1ffu;
+    intr_state |= intr_test;
     update_irq();
 }
 
@@ -200,7 +208,7 @@ void opentitan::write_alert_test(u32 val) {
 }
 
 void opentitan::write_ctrl(u32 val) {
-    ctrl = 0xfffff3f7u & val;
+    ctrl = 0xffff03f7u & val;
 
     u32 nco = ctrl.get_field<CTRL_NCO>();
     serial_tx.set_baud((nco / 65536.0f) * clock_hz() / 16.0f);
@@ -301,7 +309,8 @@ opentitan::opentitan(const sc_module_name& nm):
     serial_tx("serial_tx"),
     serial_rx("serial_rx") {
     intr_state.sync_always();
-    intr_state.allow_read_ignore_write();
+    intr_state.allow_read_write();
+    intr_state.on_write(&opentitan::write_intr_state);
 
     intr_enable.sync_always();
     intr_enable.allow_read_write();
