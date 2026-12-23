@@ -73,12 +73,15 @@ public:
     gpio_target_socket rx_timeout_irq;
     gpio_target_socket rx_parity_irq;
 
+    gpio_target_socket fatal_fault_alert;
+
     serial_initiator_socket serial_tx;
     serial_target_socket serial_rx;
 
     serial::opentitan uart;
 
     string received; // characters sent by the uart
+    size_t alerts;   // alerts sent by the uart
 
     opentitan_test(const sc_module_name& nm):
         test_base(nm),
@@ -95,9 +98,12 @@ public:
         rx_break_err_irq("rx_break_err_irq"),
         rx_timeout_irq("rx_timeout_irq"),
         rx_parity_irq("rx_parity_irq"),
+        fatal_fault_alert("fatal_fault_alert"),
         serial_tx("serial_tx"),
         serial_rx("serial_rx"),
-        uart("uart") {
+        uart("uart"),
+        received(),
+        alerts(0) {
         out.bind(uart.in);
         rst.bind(uart.rst);
         reset_out.bind(uart.rst);
@@ -115,6 +121,8 @@ public:
         uart.rx_timeout_irq.bind(rx_timeout_irq);
         uart.rx_parity_irq.bind(rx_parity_irq);
 
+        uart.fatal_fault_alert.bind(fatal_fault_alert);
+
         uart.serial_rx.bind(serial_tx);
         uart.serial_tx.bind(serial_rx);
 
@@ -131,11 +139,25 @@ public:
         add_test("rx_disabled", &opentitan_test::test_rx_disabled);
         add_test("tx_watermark", &opentitan_test::test_tx_watermark);
         add_test("rx_watermark", &opentitan_test::test_rx_watermark);
+        add_test("tx_fifo_reset", &opentitan_test::test_tx_fifo_reset);
+        add_test("rx_fifo_reset", &opentitan_test::test_rx_fifo_reset);
+        add_test("tx_fifo_full", &opentitan_test::test_tx_fifo_full);
+        add_test("rx_fifo_full", &opentitan_test::test_rx_fifo_full);
+        add_test("rx_overflow", &opentitan_test::test_rx_overflow);
+        add_test("alert_test", &opentitan_test::test_alert_test);
     }
 
     virtual void serial_receive(u8 data) override {
         log_debug("received 0x%02hhx from uart", data);
         received.push_back(data);
+    }
+
+    // The uart sends an alert as a pulse, which is over before the test can
+    // read the alert line, so count the rising edges instead.
+    virtual void gpio_notify(const gpio_target_socket& socket, bool state,
+                             gpio_vector vector) override {
+        if (socket == fatal_fault_alert && state)
+            alerts++;
     }
 
     // The RTL answers every full-word access to one of its registers without
@@ -899,6 +921,332 @@ public:
             write_rxilvl(rxilvl);
             expect_rx_watermark(rxilvl, 3);
         }
+    }
+
+    enum fifo_reset_bits : u32 {
+        FIFO_CTRL_RXRST = bit(0),
+        FIFO_CTRL_TXRST = bit(1),
+        INTR_TX_EMPTY = bit(8),
+    };
+
+    // The FIFO reset tests use watermarks of four characters for both FIFOs
+    // and put six characters into each of them. That clears tx_watermark
+    // and tx_empty and makes rx_watermark pending, so that a FIFO reset
+    // changes all three of them.
+    const u32 fifo_ilvl = 2 << 5 | 2 << 2;
+    const string fifo_tx_data = "abcdef";
+    const string fifo_rx_data = "uvwxyz";
+
+    // TX stays disabled, so the characters remain in the TX FIFO
+    void fill_fifos() {
+        ASSERT_EQ(uart_clk.get_hz(), 100 * MHz);
+        ASSERT_TRUE(write_reg(find_reg(INTR_ENABLE),
+                              INTR_TX_WATERMARK | INTR_RX_WATERMARK |
+                                  INTR_TX_DONE | INTR_TX_EMPTY));
+        ASSERT_TRUE(write_reg(find_reg(FIFO_CTRL), fifo_ilvl));
+        ASSERT_TRUE(write_reg(find_reg(CTRL), tx_nco << 16 | CTRL_RX));
+
+        received.clear();
+        write_wdata(fifo_tx_data);
+        send_chars(fifo_rx_data);
+    }
+
+    void expect_tx_fifo_filled(const string& when) {
+        EXPECT_EQ(read_tx_level(), fifo_tx_data.length())
+            << "wrong FIFO_STATUS.TXLVL " << when;
+        EXPECT_FALSE(read_status() & STATUS_TXEMPTY)
+            << "STATUS.TXEMPTY is set " << when;
+        expect_intr("tx_watermark", INTR_TX_WATERMARK, false, when);
+        expect_intr("tx_empty", INTR_TX_EMPTY, false, when);
+    }
+
+    void expect_rx_fifo_filled(const string& when) {
+        EXPECT_EQ(read_rx_level(), fifo_rx_data.length())
+            << "wrong FIFO_STATUS.RXLVL " << when;
+        EXPECT_FALSE(read_status() & STATUS_RXEMPTY)
+            << "STATUS.RXEMPTY is set " << when;
+        expect_intr("rx_watermark", INTR_RX_WATERMARK, true, when);
+    }
+
+    // The TX FIFO is empty. No character has been sent, so tx_done must not
+    // be pending.
+    void expect_tx_fifo_cleared(const string& when) {
+        EXPECT_EQ(read_tx_level(), 0u)
+            << "FIFO_STATUS.TXLVL is not zero " << when;
+
+        u32 status = read_status();
+        EXPECT_TRUE(status & STATUS_TXEMPTY)
+            << "STATUS.TXEMPTY is clear " << when;
+        EXPECT_TRUE(status & STATUS_TXIDLE)
+            << "STATUS.TXIDLE is clear " << when;
+
+        expect_intr("tx_watermark", INTR_TX_WATERMARK, true, when);
+        expect_intr("tx_empty", INTR_TX_EMPTY, true, when);
+        expect_intr("tx_done", INTR_TX_DONE, false, when);
+    }
+
+    void expect_rx_fifo_cleared(const string& when) {
+        EXPECT_EQ(read_rx_level(), 0u)
+            << "FIFO_STATUS.RXLVL is not zero " << when;
+        EXPECT_TRUE(read_status() & STATUS_RXEMPTY)
+            << "STATUS.RXEMPTY is clear " << when;
+        expect_intr("rx_watermark", INTR_RX_WATERMARK, false, when);
+    }
+
+    // TXRST and RXRST are write-only and read zero. The watermarks written
+    // together with them are stored.
+    void expect_fifo_ilvl(const string& when) {
+        u32 val = 0;
+        ASSERT_TRUE(read_reg(find_reg(FIFO_CTRL), val));
+        EXPECT_EQ(val, fifo_ilvl)
+            << "FIFO_CTRL reads " << mkstr("0x%02x", val) << " " << when
+            << ", expected " << mkstr("0x%02x", fifo_ilvl);
+    }
+
+    void test_tx_fifo_reset() {
+        fill_fifos();
+        expect_tx_fifo_filled("before TXRST");
+        expect_rx_fifo_filled("before TXRST");
+
+        // TXRST empties the TX FIFO and leaves the RX FIFO alone
+        ASSERT_TRUE(
+            write_reg(find_reg(FIFO_CTRL), fifo_ilvl | FIFO_CTRL_TXRST));
+        expect_tx_fifo_cleared("after TXRST");
+        expect_rx_fifo_filled("after TXRST");
+        expect_fifo_ilvl("after TXRST");
+
+        // the uart does not send the characters that TXRST has removed
+        ASSERT_TRUE(
+            write_reg(find_reg(CTRL), tx_nco << 16 | CTRL_RX | CTRL_TX));
+        wait(tx_time(fifo_tx_data.length()));
+        EXPECT_EQ(received, "") << "characters sent after TXRST";
+
+        // the TX FIFO takes new characters afterwards
+        write_wdata("z");
+        wait(tx_time(1));
+        EXPECT_EQ(received, "z") << "wrong characters sent after TXRST";
+
+        EXPECT_EQ(read_rdata(fifo_rx_data.length()), fifo_rx_data)
+            << "wrong characters in the RX FIFO after TXRST";
+    }
+
+    void test_rx_fifo_reset() {
+        fill_fifos();
+        expect_tx_fifo_filled("before RXRST");
+        expect_rx_fifo_filled("before RXRST");
+
+        // RXRST empties the RX FIFO and leaves the TX FIFO alone
+        ASSERT_TRUE(
+            write_reg(find_reg(FIFO_CTRL), fifo_ilvl | FIFO_CTRL_RXRST));
+        expect_rx_fifo_cleared("after RXRST");
+        expect_tx_fifo_filled("after RXRST");
+        expect_fifo_ilvl("after RXRST");
+
+        // the RX FIFO takes new characters afterwards
+        send_chars("z");
+        EXPECT_EQ(read_rx_level(), 1u)
+            << "wrong FIFO_STATUS.RXLVL after RXRST";
+        EXPECT_EQ(read_rdata(1), "z")
+            << "wrong character in the RX FIFO after RXRST";
+
+        ASSERT_TRUE(
+            write_reg(find_reg(CTRL), tx_nco << 16 | CTRL_RX | CTRL_TX));
+        wait(tx_time(fifo_tx_data.length()));
+        EXPECT_EQ(received, fifo_tx_data)
+            << "wrong characters sent after RXRST";
+    }
+
+    enum full_bits : u32 {
+        STATUS_TXFULL = bit(0),
+        STATUS_RXFULL = bit(1),
+        INTR_RX_OVERFLOW = bit(3),
+    };
+
+    // FIFO depths in characters
+    static constexpr size_t TX_FIFO_DEPTH = 32;
+    static constexpr size_t RX_FIFO_DEPTH = 64;
+
+    // Returns count different characters, starting with '0'. None of them
+    // is '~' or '!', which the tests use for characters that get dropped.
+    static string make_chars(size_t count) {
+        string data;
+        for (size_t i = 0; i < count; i++)
+            data.push_back((char)('0' + i));
+        return data;
+    }
+
+    void expect_tx_full(bool full, size_t chars, const string& when) {
+        EXPECT_EQ(read_tx_level(), chars)
+            << "wrong FIFO_STATUS.TXLVL " << when;
+        EXPECT_EQ((read_status() & STATUS_TXFULL) != 0, full)
+            << "STATUS.TXFULL is " << (full ? "clear " : "set ") << when;
+    }
+
+    void expect_rx_full(bool full, size_t chars, const string& when) {
+        EXPECT_EQ(read_rx_level(), chars)
+            << "wrong FIFO_STATUS.RXLVL " << when;
+        EXPECT_EQ((read_status() & STATUS_RXFULL) != 0, full)
+            << "STATUS.RXFULL is " << (full ? "clear " : "set ") << when;
+    }
+
+    void test_tx_fifo_full() {
+        const string data = make_chars(TX_FIFO_DEPTH);
+
+        // TX stays disabled, so the characters remain in the TX FIFO
+        ASSERT_EQ(uart_clk.get_hz(), 100 * MHz);
+        ASSERT_TRUE(write_reg(find_reg(CTRL), tx_nco << 16));
+        received.clear();
+
+        write_wdata(data.substr(0, TX_FIFO_DEPTH - 1));
+        expect_tx_full(false, TX_FIFO_DEPTH - 1,
+                       "with one free entry in the TX FIFO");
+
+        write_wdata(data.substr(TX_FIFO_DEPTH - 1));
+        expect_tx_full(true, TX_FIFO_DEPTH, "with a full TX FIFO");
+
+        // the uart drops characters written to a full TX FIFO
+        write_wdata("~");
+        expect_tx_full(true, TX_FIFO_DEPTH, "after writing to a full TX FIFO");
+
+        ASSERT_TRUE(write_reg(find_reg(CTRL), tx_nco << 16 | CTRL_TX));
+        wait(tx_time(TX_FIFO_DEPTH + 1));
+        EXPECT_EQ(received, data)
+            << "wrong characters sent after writing to a full TX FIFO";
+        expect_tx_full(false, 0, "after sending all characters");
+    }
+
+    void test_rx_fifo_full() {
+        const string data = make_chars(RX_FIFO_DEPTH);
+
+        ASSERT_EQ(uart_clk.get_hz(), 100 * MHz);
+        ASSERT_TRUE(write_reg(find_reg(CTRL), tx_nco << 16 | CTRL_RX));
+
+        send_chars(data.substr(0, RX_FIFO_DEPTH - 1));
+        expect_rx_full(false, RX_FIFO_DEPTH - 1,
+                       "with one free entry in the RX FIFO");
+
+        // filling the last entry is not an overflow
+        send_chars(data.substr(RX_FIFO_DEPTH - 1));
+        expect_rx_full(true, RX_FIFO_DEPTH, "with a full RX FIFO");
+        EXPECT_FALSE(read_intr_state() & INTR_RX_OVERFLOW)
+            << "INTR_STATE.rx_overflow is set with a full RX FIFO";
+
+        // reading one character makes room again
+        EXPECT_EQ(read_rdata(1), data.substr(0, 1))
+            << "wrong first character in a full RX FIFO";
+        expect_rx_full(false, RX_FIFO_DEPTH - 1,
+                       "after reading one character from a full RX FIFO");
+
+        EXPECT_EQ(read_rdata(RX_FIFO_DEPTH - 1), data.substr(1))
+            << "wrong characters in a full RX FIFO";
+    }
+
+    void test_rx_overflow() {
+        const string data = make_chars(RX_FIFO_DEPTH);
+
+        ASSERT_EQ(uart_clk.get_hz(), 100 * MHz);
+        ASSERT_TRUE(write_reg(find_reg(INTR_ENABLE), INTR_RX_OVERFLOW));
+        ASSERT_TRUE(write_reg(find_reg(CTRL), tx_nco << 16 | CTRL_RX));
+
+        send_chars(data);
+        expect_intr("rx_overflow", INTR_RX_OVERFLOW, false,
+                    "with a full RX FIFO");
+
+        // a character that arrives while the RX FIFO is full gets dropped
+        // and raises rx_overflow
+        send_chars("~");
+        expect_rx_full(true, RX_FIFO_DEPTH, "after an overflow");
+        expect_intr("rx_overflow", INTR_RX_OVERFLOW, true,
+                    "after receiving a character with a full RX FIFO");
+
+        // rx_overflow is an event, software can clear it although the RX
+        // FIFO is still full
+        ASSERT_TRUE(write_reg(find_reg(INTR_STATE), INTR_RX_OVERFLOW));
+        expect_intr("rx_overflow", INTR_RX_OVERFLOW, false,
+                    "after clearing it with a full RX FIFO");
+
+        // the next dropped character raises it again
+        send_chars("!");
+        expect_intr("rx_overflow", INTR_RX_OVERFLOW, true,
+                    "after a second overflow");
+
+        // the RX FIFO holds the characters that arrived before it was full
+        EXPECT_EQ(read_rdata(RX_FIFO_DEPTH), data)
+            << "wrong characters in the RX FIFO after an overflow";
+        expect_rx_full(false, 0, "after reading all characters");
+
+        // reading does not clear rx_overflow, only software does
+        expect_intr("rx_overflow", INTR_RX_OVERFLOW, true,
+                    "after reading all characters");
+        ASSERT_TRUE(write_reg(find_reg(INTR_STATE), INTR_RX_OVERFLOW));
+        expect_intr("rx_overflow", INTR_RX_OVERFLOW, false,
+                    "after clearing it with an empty RX FIFO");
+
+        // a character that fits is received without another overflow
+        send_chars("z");
+        EXPECT_EQ(read_rdata(1), "z")
+            << "wrong character received after an overflow";
+        expect_intr("rx_overflow", INTR_RX_OVERFLOW, false,
+                    "after receiving a character that fits");
+    }
+
+    enum alert_test_bits : u32 {
+        ALERT_TEST_FATAL_FAULT = bit(0),
+        ALERT_TEST_REGWEN = bit(31),
+    };
+
+    // Writes val to ALERT_TEST and expects that the uart sends one alert or
+    // none. Afterwards regwen must read as given and fatal_fault, which is
+    // write-only, as zero.
+    void check_alert_test(u32 val, bool alert, bool regwen,
+                          const string& state) {
+        const string when = mkstr("after writing 0x%08x to ALERT_TEST ", val) +
+                            state;
+
+        size_t before = alerts;
+        ASSERT_TRUE(write_reg(find_reg(ALERT_TEST), val));
+        wait(clock_cycle());
+
+        EXPECT_EQ(alerts - before, alert ? 1u : 0u)
+            << "wrong number of alerts " << when;
+        EXPECT_FALSE(fatal_fault_alert) << "alert line is still high " << when;
+
+        u32 rd = 0;
+        ASSERT_TRUE(read_reg(find_reg(ALERT_TEST), rd));
+        EXPECT_EQ(rd, regwen ? (u32)ALERT_TEST_REGWEN : 0u)
+            << "ALERT_TEST reads " << mkstr("0x%08x ", rd) << when;
+    }
+
+    void test_alert_test() {
+        const u32 fault = ALERT_TEST_FATAL_FAULT;
+        const u32 regwen = ALERT_TEST_REGWEN;
+        const string enabled = "with regwen set";
+        const string locked = "with regwen clear";
+
+        EXPECT_FALSE(fatal_fault_alert) << "alert line is high after reset";
+
+        // every write of fatal_fault sends one alert as long as regwen is
+        // set, writing regwen alone sends none
+        check_alert_test(regwen, false, true, enabled);
+        check_alert_test(regwen | fault, true, true, enabled);
+        check_alert_test(regwen | fault, true, true, enabled);
+
+        // The write that clears regwen still sends its alert, because the
+        // uart looks at regwen as it was before the write.
+        check_alert_test(fault, true, false, enabled);
+
+        // no more alerts afterwards and regwen cannot be set again
+        check_alert_test(regwen | fault, false, false, locked);
+        check_alert_test(fault, false, false, locked);
+        check_alert_test(regwen, false, false, locked);
+
+        // only a reset sets regwen again
+        reset_uart();
+        check_alert_test(regwen | fault, true, true, "after a reset");
+
+        // clearing regwen without fatal_fault sends no alert
+        check_alert_test(0, false, false, enabled);
+        check_alert_test(regwen | fault, false, false, locked);
     }
 };
 
