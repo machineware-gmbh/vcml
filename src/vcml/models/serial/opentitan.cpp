@@ -25,6 +25,11 @@ enum intr_bits : u32 {
     INTR_TX_EMPTY = bit(8)
 };
 
+enum alert_test_bits : u32 {
+    ALERT_TEST_FATAL_FAULT = bit(0),
+    ALERT_TEST_REGWEN = bit(31)
+};
+
 enum ctrl_bits : u32 {
     CTRL_TX = bit(0),
     CTRL_RX = bit(1),
@@ -121,10 +126,40 @@ size_t opentitan::tx_watermark() const {
     }
 }
 
+void opentitan::update_irq() {
+    tx_watermark_irq = intr_enable & intr_state & INTR_TX_WATERMARK;
+    rx_watermark_irq = intr_enable & intr_state & INTR_RX_WATERMARK;
+    tx_done_irq = intr_enable & intr_state & INTR_TX_DONE;
+    rx_overflow_irq = intr_enable & intr_state & INTR_RX_OVERFLOW;
+    rx_frame_err_irq = intr_enable & intr_state & INTR_RX_FRAME_ERR;
+    rx_break_err_irq = intr_enable & intr_state & INTR_RX_BREAK_ERR;
+    rx_timeout_irq = intr_enable & intr_state & INTR_RX_TIMEOUT;
+    rx_parity_irq = intr_enable & intr_state & INTR_RX_PARITY_ERR;
+    tx_empty_irq = intr_enable & intr_state & INTR_TX_EMPTY;
+}
+
+void opentitan::update_rx(bool rx_overflow) {
+    bool rx_fifo_empty = m_rx_fifo.size() == 0;
+    status.set_bit<STATUS_RXEMPTY>(rx_fifo_empty);
+    status.set_bit<STATUS_RXIDLE>(rx_fifo_empty);
+
+    bool rx_fifo_full = m_rx_fifo.size() == RX_FIFO_SIZE;
+    status.set_bit<STATUS_RXFULL>(rx_fifo_full);
+
+    bool rx_watermark_reached = m_rx_fifo.size() >= rx_watermark();
+    intr_state.set_bit<INTR_RX_WATERMARK>(rx_watermark_reached);
+
+    if (rx_overflow)
+        intr_state.set_bit<INTR_RX_OVERFLOW>(rx_overflow);
+
+    update_irq();
+}
+
 void opentitan::update_tx(bool tx_done) {
     bool tx_fifo_empty = m_tx_fifo.size() == 0;
     status.set_bit<STATUS_TXEMPTY>(tx_fifo_empty);
     status.set_bit<STATUS_TXIDLE>(tx_fifo_empty);
+    intr_state.set_bit<INTR_TX_EMPTY>(tx_fifo_empty);
 
     if (tx_done)
         intr_state.set_bit<INTR_TX_DONE>(true);
@@ -136,32 +171,6 @@ void opentitan::update_tx(bool tx_done) {
     intr_state.set_bit<INTR_TX_WATERMARK>(tx_watermark_reached);
 
     update_irq();
-}
-
-void opentitan::update_rx() {
-    bool rx_fifo_empty = m_rx_fifo.size() == 0;
-    status.set_bit<STATUS_RXEMPTY>(rx_fifo_empty);
-    status.set_bit<STATUS_RXIDLE>(rx_fifo_empty);
-
-    bool rx_fifo_full = m_rx_fifo.size() == RX_FIFO_SIZE;
-    status.set_bit<STATUS_RXFULL>(rx_fifo_full);
-
-    bool rx_watermark_reached = m_rx_fifo.size() >= rx_watermark();
-    intr_state.set_bit<INTR_RX_WATERMARK>(rx_watermark_reached);
-
-    update_irq();
-}
-
-void opentitan::update_irq() {
-    tx_watermark_irq = intr_enable & intr_state & INTR_TX_WATERMARK;
-    rx_watermark_irq = intr_enable & intr_state & INTR_RX_WATERMARK;
-    tx_done_irq = intr_enable & intr_state & INTR_TX_DONE;
-    rx_overflow_irq = intr_enable & intr_state & INTR_RX_OVERFLOW;
-    rx_frame_err_irq = intr_enable & intr_state & INTR_RX_FRAME_ERR;
-    rx_break_err_irq = intr_enable & intr_state & INTR_RX_BREAK_ERR;
-    rx_timeout_irq = intr_enable & intr_state & INTR_RX_TIMEOUT;
-    rx_parity_irq = intr_enable & intr_state & INTR_RX_PARITY_ERR;
-    tx_empty_irq = intr_enable & intr_state & INTR_TX_EMPTY;
 }
 
 void opentitan::tx_thread() {
@@ -206,8 +215,10 @@ void opentitan::write_intr_test(u32 val) {
 }
 
 void opentitan::write_alert_test(u32 val) {
-    alert_test = val & 0x80000000u;
-    // TODO: What is this?
+    if ((alert_test & ALERT_TEST_REGWEN) && (val & ALERT_TEST_FATAL_FAULT))
+        fatal_fault_alert.pulse();
+
+    alert_test = alert_test & val & ALERT_TEST_REGWEN;
 }
 
 void opentitan::write_ctrl(u32 val) {
@@ -270,19 +281,16 @@ u32 opentitan::read_fifo_status() {
     return fifo_status;
 }
 
-u32 opentitan::read_val() {
-    // TODO: What is this?
-    return u32();
-}
-
 void opentitan::serial_receive(u8 data) {
     if (is_rx_enabled()) {
-        if (m_rx_fifo.size() < RX_FIFO_SIZE)
+        bool overflow = m_rx_fifo.size() >= RX_FIFO_SIZE;
+
+        if (!overflow)
             m_rx_fifo.push(data);
         else
             log_warn("FIFO buffer overflow, data dropped");
 
-        update_rx();
+        update_rx(overflow);
     }
 }
 
@@ -316,6 +324,7 @@ opentitan::opentitan(const sc_module_name& nm):
     rx_break_err_irq("rx_break_err_irq"),
     rx_timeout_irq("rx_timeout_irq"),
     rx_parity_irq("rx_parity_irq"),
+    fatal_fault_alert("fatal_fault_alert"),
     serial_tx("serial_tx"),
     serial_rx("serial_rx") {
     intr_state.sync_always();
@@ -363,7 +372,6 @@ opentitan::opentitan(const sc_module_name& nm):
 
     val.sync_always();
     val.allow_read_ignore_write();
-    val.on_read(&opentitan::read_val);
 
     timeout_ctrl.sync_always();
     timeout_ctrl.allow_read_write();

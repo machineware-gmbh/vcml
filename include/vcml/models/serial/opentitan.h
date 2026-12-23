@@ -42,10 +42,9 @@ private:
     size_t rx_watermark() const;
     size_t tx_watermark() const;
 
-    void update_tx(bool tx_done = false);
-    void update_rx();
-
     void update_irq();
+    void update_rx(bool rx_overflow = false);
+    void update_tx(bool tx_done = false);
 
     void tx_thread();
 
@@ -61,7 +60,6 @@ private:
 
     u32 read_rdata();
     u32 read_fifo_status();
-    u32 read_val();
 
     virtual void serial_receive(u8 data) override;
 
@@ -93,6 +91,8 @@ public:
     gpio_initiator_socket rx_break_err_irq;
     gpio_initiator_socket rx_timeout_irq;
     gpio_initiator_socket rx_parity_irq;
+
+    gpio_initiator_socket fatal_fault_alert;
 
     serial_initiator_socket serial_tx;
     serial_target_socket serial_rx;
