@@ -709,7 +709,6 @@ void vnc::handle_set_pixel_format(const vnc_pixelformat& fmt) {
     VCML_REPORT_ON(!fmt.truecolor, "palette formats not supported");
 
     m_client = fmt;
-    m_rshift = popcnt(m_native.rmax) - popcnt(m_client.rmax);
     log_debug("client pixel format");
     log_debug("  bpp: %u", fmt.bpp);
     log_debug("  depth: %u", fmt.depth);

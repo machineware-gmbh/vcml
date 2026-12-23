@@ -84,9 +84,6 @@ private:
     i32 m_encoding;
     vnc_pixelformat m_native;
     vnc_pixelformat m_client;
-    int m_rshift;
-    int m_gshift;
-    int m_bshift;
 
     bool m_can_resize;
     bool m_needs_resize;
