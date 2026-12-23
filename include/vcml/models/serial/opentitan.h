@@ -42,7 +42,7 @@ private:
     size_t rx_watermark() const;
     size_t tx_watermark() const;
 
-    void update_tx();
+    void update_tx(bool tx_done = false);
     void update_rx();
 
     void update_irq();
@@ -66,6 +66,8 @@ private:
     virtual void serial_receive(u8 data) override;
 
 public:
+    property<bool> untimed;
+
     reg<u32> intr_state;
     reg<u32> intr_enable;
     reg<u32> intr_test;

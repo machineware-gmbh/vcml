@@ -98,7 +98,7 @@ size_t opentitan::rx_watermark() const {
         return 62;
     default:
         log_warn("reserved rx watermark: 0x%x", val);
-        return 0;
+        return 62;
     }
 }
 
@@ -117,21 +117,23 @@ size_t opentitan::tx_watermark() const {
         return 16;
     default:
         log_warn("reserved tx watermark: 0x%x", val);
-        return 0;
+        return 16;
     }
 }
 
-void opentitan::update_tx() {
+void opentitan::update_tx(bool tx_done) {
     bool tx_fifo_empty = m_tx_fifo.size() == 0;
     status.set_bit<STATUS_TXEMPTY>(tx_fifo_empty);
+    status.set_bit<STATUS_TXIDLE>(tx_fifo_empty);
+
+    if (tx_done)
+        intr_state.set_bit<INTR_TX_DONE>(true);
 
     bool tx_fifo_full = m_tx_fifo.size() == TX_FIFO_SIZE;
     status.set_bit<STATUS_TXFULL>(tx_fifo_full);
 
-    bool tx_watermark_reached = m_tx_fifo.size() > tx_watermark();
+    bool tx_watermark_reached = m_tx_fifo.size() < tx_watermark();
     intr_state.set_bit<INTR_TX_WATERMARK>(tx_watermark_reached);
-
-    // TODO: What is TXIDLE?
 
     update_irq();
 }
@@ -139,14 +141,13 @@ void opentitan::update_tx() {
 void opentitan::update_rx() {
     bool rx_fifo_empty = m_rx_fifo.size() == 0;
     status.set_bit<STATUS_RXEMPTY>(rx_fifo_empty);
+    status.set_bit<STATUS_RXIDLE>(rx_fifo_empty);
 
     bool rx_fifo_full = m_rx_fifo.size() == RX_FIFO_SIZE;
     status.set_bit<STATUS_RXFULL>(rx_fifo_full);
 
-    bool rx_watermark_reached = m_rx_fifo.size() > rx_watermark();
+    bool rx_watermark_reached = m_rx_fifo.size() >= rx_watermark();
     intr_state.set_bit<INTR_RX_WATERMARK>(rx_watermark_reached);
-
-    // TODO: What is RXIDLE?
 
     update_irq();
 }
@@ -169,7 +170,9 @@ void opentitan::tx_thread() {
         while (!m_tx_fifo.empty()) {
             serial_tx.send(m_tx_fifo.front());
             m_tx_fifo.pop();
-            update_tx();
+            if (!untimed)
+                wait(serial_tx.cycle());
+            update_tx(m_tx_fifo.empty());
         }
     }
 }
@@ -212,6 +215,9 @@ void opentitan::write_ctrl(u32 val) {
 
     u32 nco = ctrl.get_field<CTRL_NCO>();
     serial_tx.set_baud((nco / 65536.0f) * clock_hz() / 16.0f);
+
+    if (is_tx_enabled())
+        m_txev.notify(SC_ZERO_TIME);
 }
 
 void opentitan::write_wdata(u32 val) {
@@ -231,6 +237,9 @@ void opentitan::write_fifo_ctrl(u32 val) {
 
     if (val & FIFO_CTRL_TXRST)
         m_tx_fifo = {};
+
+    update_tx();
+    update_rx();
 }
 
 void opentitan::write_ovrd(u32 val) {
@@ -283,6 +292,7 @@ opentitan::opentitan(const sc_module_name& nm):
     m_tx_fifo(),
     m_rx_fifo(),
     m_txev("txev"),
+    untimed("untimed", false),
     intr_state("intr_state", 0x00, 0x101u),
     intr_enable("intr_enable", 0x04, 0),
     intr_test("intr_test", 0x08, 0),
@@ -359,7 +369,7 @@ opentitan::opentitan(const sc_module_name& nm):
     timeout_ctrl.allow_read_write();
     timeout_ctrl.on_write(&opentitan::write_timeout_ctrl);
 
-    serial_tx.set_baud(SERIAL_115200BD);
+    serial_tx.set_baud(0);
     serial_tx.set_data_width(SERIAL_8_BITS);
     serial_tx.set_parity(SERIAL_PARITY_EVEN);
     serial_tx.set_stop_bits(SERIAL_STOP_1);
@@ -379,6 +389,8 @@ void opentitan::reset() {
     m_rx_fifo = {};
 
     m_txev.cancel();
+
+    update_irq();
 }
 
 VCML_EXPORT_MODEL(vcml::serial::opentitan, name, args) {
