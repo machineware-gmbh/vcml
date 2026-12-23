@@ -926,6 +926,8 @@ void vnc::reinit(const videomode& newmode, u8* newfb) {
 
     backend::shutdown();
     backend::init(newmode, newfb);
+
+    m_native = pixelformat_from_mode(newmode);
 }
 
 void vnc::shutdown() {
