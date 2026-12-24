@@ -8,8 +8,8 @@
  *                                                                            *
  ******************************************************************************/
 
-#ifndef VCML_SERIAL_OPENTITAN_UART_H
-#define VCML_SERIAL_OPENTITAN_UART_H
+#ifndef VCML_SERIAL_OPENTITAN_H
+#define VCML_SERIAL_OPENTITAN_H
 
 #include "vcml/core/types.h"
 #include "vcml/core/systemc.h"
@@ -42,6 +42,7 @@ private:
     size_t rx_watermark() const;
     size_t tx_watermark() const;
 
+    void update_baud();
     void update_irq();
     void update_rx(bool rx_overflow = false);
     void update_tx(bool tx_done = false);
@@ -61,6 +62,7 @@ private:
     u32 read_rdata();
     u32 read_fifo_status();
 
+    virtual void handle_clock_update(hz_t oldclk, hz_t newclk) override;
     virtual void serial_receive(u8 data) override;
 
 public:
