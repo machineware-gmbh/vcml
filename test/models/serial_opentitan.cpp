@@ -145,6 +145,12 @@ public:
         add_test("rx_fifo_full", &opentitan_test::test_rx_fifo_full);
         add_test("rx_overflow", &opentitan_test::test_rx_overflow);
         add_test("alert_test", &opentitan_test::test_alert_test);
+        add_test("system_loopback", &opentitan_test::test_system_loopback);
+        add_test("system_loopback_external",
+                 &opentitan_test::test_system_loopback_external);
+        add_test("line_loopback", &opentitan_test::test_line_loopback);
+        add_test("line_loopback_bypass",
+                 &opentitan_test::test_line_loopback_bypass);
     }
 
     virtual void serial_receive(u8 data) override {
@@ -1247,6 +1253,127 @@ public:
         // clearing regwen without fatal_fault sends no alert
         check_alert_test(0, false, false, enabled);
         check_alert_test(regwen | fault, false, false, locked);
+    }
+
+    enum loopback_bits : u32 {
+        CTRL_SLPBK = bit(4),
+        CTRL_LLPBK = bit(5),
+    };
+
+    // CTRL for the loopback tests, without the loopback bits
+    const u32 loopback_ctrl = tx_nco << 16 | CTRL_TX | CTRL_RX;
+
+    // System loopback connects the transmitter to the receiver inside of
+    // the uart and keeps the TX line idle.
+    void test_system_loopback() {
+        ASSERT_EQ(uart_clk.get_hz(), 100 * MHz);
+        ASSERT_TRUE(write_reg(find_reg(INTR_ENABLE),
+                              INTR_TX_DONE | INTR_RX_WATERMARK));
+        ASSERT_TRUE(write_reg(find_reg(CTRL), loopback_ctrl | CTRL_SLPBK));
+        received.clear();
+
+        // a single character first, then more than one to see their order
+        for (string data : { "U", "OpenTitan" }) {
+            const string when = "after sending \"" + data +
+                                "\" in system loopback";
+
+            // the uart receives what it sends
+            write_wdata(data);
+            wait(tx_time(data.length()));
+            expect_rx_chars(data.length(), when);
+            expect_intr("tx_done", INTR_TX_DONE, true, when);
+            EXPECT_EQ(read_rdata(data.length()), data)
+                << "wrong characters in the RX FIFO " << when;
+
+            // everything was sent and read, so the uart is idle again
+            u32 status = read_status();
+            EXPECT_EQ(status, find_reg(STATUS).reset)
+                << "STATUS reads " << mkstr("0x%02x ", status) << when
+                << " and reading it from RDATA";
+            ASSERT_TRUE(write_reg(find_reg(INTR_STATE), INTR_TX_DONE));
+        }
+
+        EXPECT_EQ(received, "")
+            << "characters left the uart in system loopback";
+
+        // without system loopback the characters leave the uart again
+        ASSERT_TRUE(write_reg(find_reg(CTRL), loopback_ctrl));
+        write_wdata("z");
+        wait(tx_time(1));
+        EXPECT_EQ(received, "z")
+            << "wrong characters sent after disabling system loopback";
+        expect_rx_empty("after sending without system loopback");
+    }
+
+    // The receiver listens to the transmitter in system loopback, not to
+    // the RX line.
+    void test_system_loopback_external() {
+        ASSERT_EQ(uart_clk.get_hz(), 100 * MHz);
+        ASSERT_TRUE(write_reg(find_reg(INTR_ENABLE), INTR_RX_WATERMARK));
+        ASSERT_TRUE(write_reg(find_reg(CTRL), loopback_ctrl | CTRL_SLPBK));
+
+        send_chars("abc");
+        expect_rx_empty(
+            "after sending characters to the uart in system "
+            "loopback");
+    }
+
+    // Line loopback connects the RX line to the TX line. The receiver sees
+    // an idle line instead.
+    void test_line_loopback() {
+        ASSERT_EQ(uart_clk.get_hz(), 100 * MHz);
+        ASSERT_TRUE(write_reg(find_reg(INTR_ENABLE),
+                              INTR_TX_DONE | INTR_RX_WATERMARK));
+        ASSERT_TRUE(write_reg(find_reg(CTRL), loopback_ctrl | CTRL_LLPBK));
+
+        // a single character first, then more than one to see their order
+        for (string data : { "U", "OpenTitan" }) {
+            const string when = "after sending \"" + data +
+                                "\" to the uart in line loopback";
+
+            received.clear();
+            send_chars(data);
+            EXPECT_EQ(received, data) << "wrong characters returned " << when;
+            expect_rx_empty(when);
+
+            // the transmitter of the uart has not sent anything
+            expect_intr("tx_done", INTR_TX_DONE, false, when);
+        }
+
+        // without line loopback the uart receives the characters again
+        ASSERT_TRUE(write_reg(find_reg(CTRL), loopback_ctrl));
+        received.clear();
+        send_chars("z");
+        EXPECT_EQ(received, "")
+            << "characters returned after disabling line loopback";
+        EXPECT_EQ(read_rdata(1), "z")
+            << "wrong character received after disabling line loopback";
+    }
+
+    // Line loopback bypasses transmitter and receiver: it works without
+    // CTRL.TX and CTRL.RX and what the transmitter sends does not reach the
+    // TX line.
+    void test_line_loopback_bypass() {
+        ASSERT_EQ(uart_clk.get_hz(), 100 * MHz);
+        ASSERT_TRUE(write_reg(find_reg(INTR_ENABLE), INTR_RX_WATERMARK));
+        ASSERT_TRUE(write_reg(find_reg(CTRL), tx_nco << 16 | CTRL_LLPBK));
+
+        received.clear();
+        send_chars("abc");
+        EXPECT_EQ(received, "abc")
+            << "wrong characters returned in line loopback with TX and RX "
+               "disabled";
+        expect_rx_empty("after line loopback with TX and RX disabled");
+
+        ASSERT_TRUE(write_reg(find_reg(CTRL), loopback_ctrl | CTRL_LLPBK));
+        received.clear();
+        write_wdata("xyz");
+        wait(tx_time(3));
+        EXPECT_EQ(received, "")
+            << "characters written to WDATA left the uart in line loopback";
+        EXPECT_EQ(read_tx_level(), 0u)
+            << "FIFO_STATUS.TXLVL is not zero after sending in line "
+               "loopback";
     }
 };
 

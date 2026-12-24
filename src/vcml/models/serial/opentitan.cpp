@@ -182,8 +182,8 @@ void opentitan::tx_thread() {
         wait(m_txev);
         while (!m_tx_fifo.empty() && is_tx_enabled()) {
             if (ctrl & CTRL_SLPBK)
-                serial_receive(m_tx_fifo.front());
-            else
+                rx_push(m_tx_fifo.front());
+            else if (!(ctrl & CTRL_LLPBK))
                 serial_tx.send(m_tx_fifo.front());
             m_tx_fifo.pop();
             if (!untimed)
@@ -288,19 +288,24 @@ void opentitan::handle_clock_update(hz_t oldclk, hz_t newclk) {
     update_baud();
 }
 
-void opentitan::serial_receive(u8 data) {
+void opentitan::rx_push(u8 data) {
     if (is_rx_enabled()) {
         bool overflow = m_rx_fifo.size() >= RX_FIFO_SIZE;
 
-        if (ctrl & CTRL_LLPBK)
-            write_wdata(data);
-        else if (!overflow)
+        if (!overflow)
             m_rx_fifo.push(data);
         else
-            log_warn("FIFO buffer overflow, data dropped");
+            log_debug("FIFO buffer overflow, data dropped");
 
         update_rx(overflow);
     }
+}
+
+void opentitan::serial_receive(u8 data) {
+    if (ctrl & CTRL_LLPBK)
+        serial_tx.send(data);
+    else if (!(ctrl & CTRL_SLPBK))
+        rx_push(data);
 }
 
 opentitan::opentitan(const sc_module_name& nm):

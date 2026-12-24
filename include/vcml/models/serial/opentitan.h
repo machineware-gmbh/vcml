@@ -47,6 +47,8 @@ private:
     void update_rx(bool rx_overflow = false);
     void update_tx(bool tx_done = false);
 
+    void rx_push(u8 data);
+
     void tx_thread();
 
     void write_intr_state(u32 val);
