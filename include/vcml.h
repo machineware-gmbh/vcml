@@ -106,6 +106,7 @@
 #include "vcml/models/serial/cdns.h"
 #include "vcml/models/serial/sifive.h"
 #include "vcml/models/serial/uartlite.h"
+#include "vcml/models/serial/opentitan.h"
 
 #include "vcml/models/timers/rtc1742.h"
 #include "vcml/models/timers/nrf51.h"

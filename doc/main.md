@@ -36,6 +36,7 @@ can be used as *off-the-shelf* components to swiftly assemble an entire VP.
   * [OpenCores OCSPI](models/oc_ocspi.md)
   * [Bosch M_CAN](models/m_can.md)
   * [SiFive UART](models/sifive_uart.md)
+  * [OpenTitan UART](models/opentitan_uart.md)
   * [RISC-V CLINT](models/riscv_clint.md)
   * [RISC-V PLIC](models/riscv_plic.md)
   * [Simulation Loader](models/meta_loader.md)
