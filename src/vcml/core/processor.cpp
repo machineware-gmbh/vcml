@@ -321,10 +321,6 @@ processor::~processor() {
 
 void processor::reset() {
     component::reset();
-
-    m_cycle_count.clear();
-    m_run_time = 0.0;
-
     reset_cpuregs();
     flush_cpuregs();
 }

@@ -146,7 +146,7 @@ TEST(processor, processor) {
     EXPECT_FALSE(stats[1].irq_status);
 
     // test processor::reset
-    EXPECT_CALL(cpu, reset()).Times(1);
+    EXPECT_CALL(cpu, reset()).WillOnce([&]() { cpu.processor::reset(); });
     EXPECT_CALL(cpu, simulate2(_)).Times(0);
     cpu.rst_out = true;
     sc_core::sc_start(10 * quantum);

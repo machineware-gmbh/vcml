@@ -55,7 +55,6 @@ public:
     }
 
     virtual void reset() override {
-        cycles = 0;
         processor::reset();
         memset(regs, 0, sizeof(regs));
         regs[REG_PC] = base;
