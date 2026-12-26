@@ -250,9 +250,15 @@ void loader::load_uimage(const string& filename, u64 offset) {
     m_log.debug("loading uImage file '%s' (%zu bytes) to offset 0x%llx",
                 filename.c_str(), reader.size(), offset);
 
-    if (u8* image = allocate_image(reader.size(), offset))
-        reader.read(image, reader.size());
-    else {
+    if (u8* image = allocate_image(reader.size(), offset)) {
+        errno = 0;
+        size_t n = reader.read(image, reader.size());
+        if (n != reader.size() && errno == EFAULT) {
+            memset(image, 0, reader.size());
+            n = reader.read(image, reader.size());
+        }
+        VCML_REPORT_ON(n != reader.size(), "cannot read file");
+    } else {
         vector<u8> buffer(reader.size());
         reader.read(buffer.data(), buffer.size());
         copy_image(buffer.data(), buffer.size(), offset);
