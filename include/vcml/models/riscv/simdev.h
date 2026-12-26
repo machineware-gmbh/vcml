@@ -18,6 +18,7 @@
 #include "vcml/core/model.h"
 
 #include "vcml/protocols/tlm.h"
+#include "vcml/protocols/gpio.h"
 
 namespace vcml {
 namespace riscv {
@@ -25,7 +26,10 @@ namespace riscv {
 class simdev : public peripheral
 {
 private:
+    sc_event m_rstev;
+
     void write_finish(u32 val);
+    void pulse_reset();
 
 public:
     enum : u32 {
@@ -37,6 +41,7 @@ public:
     reg<u32> finish;
 
     tlm_target_socket in;
+    gpio_initiator_socket rst_out;
 
     simdev() = delete;
     simdev(const simdev&) = delete;
@@ -44,6 +49,10 @@ public:
     simdev(const sc_module_name& nm);
     virtual ~simdev();
     VCML_KIND(riscv::simdev);
+
+protected:
+    virtual void before_end_of_elaboration() override;
+    virtual void end_of_elaboration() override;
 };
 
 } // namespace riscv
