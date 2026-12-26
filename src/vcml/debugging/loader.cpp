@@ -168,7 +168,14 @@ void loader::load_bin(const string& filename, u64 offset) {
     // let model allocate our image copy buffer first; this way we can load
     // directly into DMI memory, if the model can get a pointer for us
     if (u8* image = allocate_image(size, offset)) {
+        errno = 0;
         file.read((char*)image, size);
+        if (!file && errno == EFAULT) {
+            memset(image, 0, size);
+            file.clear();
+            file.seekg(0, std::ios::beg);
+            file.read((char*)image, size);
+        }
         VCML_REPORT_ON(!file, "cannot read file");
     } else {
         const size_t bufsz = 1 * MiB;
