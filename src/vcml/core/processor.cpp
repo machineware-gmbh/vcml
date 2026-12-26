@@ -154,6 +154,11 @@ u64 processor::simulate_cycles(size_t cycles) {
     return cycle_count() - count;
 }
 
+void processor::handle_reset_request() {
+    if (m_reset_requested.exchange(false))
+        reset_exit();
+}
+
 void processor::processor_thread() {
     wait(SC_ZERO_TIME);
 
@@ -163,6 +168,7 @@ void processor::processor_thread() {
 
         // check for standby requests
         wait_clock_reset();
+        handle_reset_request();
 
         if (async && !is_stepping()) {
             m_async = true;
@@ -175,7 +181,7 @@ void processor::processor_thread() {
 
         // check that local time advanced beyond quantum start time
         // if we fail here, we most likely have a broken cycle_count()
-        if (local_time_stamp() == now)
+        if (local_time_stamp() == now && !m_reset_requested)
             VCML_ERROR("processor %s is stuck in time", name());
     }
 }
@@ -200,7 +206,7 @@ bool processor::processor_thread_async() {
             u64 cycles_left = (quantum - offset) / clock_cycle();
 
             // fall back to sequential simulation when single-stepping
-            if (is_stepping())
+            if (is_stepping() || m_reset_requested)
                 return true;
 
             if (!is_running()) {
@@ -256,7 +262,7 @@ bool processor::processor_thread_sync() {
                 wait(quantum - local_time());
         } else
             wait(num_cycles * clock_cycle());
-    } while (!needs_sync());
+    } while (!needs_sync() && !m_reset_requested);
 
     sync();
 
@@ -268,6 +274,8 @@ processor::processor(const sc_module_name& nm, const string& cpuarch):
     target(*(module*)this),
     m_run_time(0),
     m_async(false),
+    m_reset_requested(false),
+    m_reset_ev("reset_ev"),
     m_cycle_mtx(),
     m_cycle_count(0),
     m_gdb(nullptr),
@@ -321,6 +329,22 @@ processor::~processor() {
 
 void processor::reset() {
     component::reset();
+    reset_enter();
+
+    if (!sc_core::sc_is_running()) {
+        reset_exit();
+        return;
+    }
+
+    m_reset_requested = true;
+    m_reset_ev.notify(SC_ZERO_TIME);
+}
+
+void processor::reset_enter() {
+    // to be overloaded
+}
+
+void processor::reset_exit() {
     reset_cpuregs();
     flush_cpuregs();
 }
@@ -508,7 +532,8 @@ void processor::wait_for_interrupt(sc_event& ev) {
     sample_callstack();
 
     set_suspendable(true);
-    wait(ev);
+    if (!m_reset_requested)
+        wait(ev | m_reset_ev);
     set_suspendable(false);
 
 #if defined(HAVE_INSCIGHT) && defined(INSCIGHT_CPU_IDLE_LEAVE)

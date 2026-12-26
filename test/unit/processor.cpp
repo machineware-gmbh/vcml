@@ -43,7 +43,8 @@ public:
 
     MOCK_METHOD(void, interrupt, (size_t, bool), (override));
     MOCK_METHOD(void, simulate2, (size_t));
-    MOCK_METHOD(void, reset, (), (override));
+    MOCK_METHOD(void, reset_enter, (), (override));
+    MOCK_METHOD(void, reset_exit, (), (override));
     MOCK_METHOD(void, handle_clock_update, (vcml::hz_t, vcml::hz_t),
                 (override));
 
@@ -62,6 +63,8 @@ public:
     }
 
     virtual vcml::u64 cycle_count() const override { return cycles; }
+
+    void default_reset_exit() { vcml::processor::reset_exit(); }
 
     virtual void simulate(size_t n) override {
         const sc_core::sc_time& now = sc_core::sc_time_stamp();
@@ -98,10 +101,22 @@ TEST(processor, processor) {
     cpu.irq[0].bind(cpu.irq0);
     cpu.irq[1].bind(cpu.irq1);
 
-    // finish elaboration
-    EXPECT_CALL(cpu, reset()).Times(1);
+    size_t nenter = 0;
+    size_t nexit = 0;
+    std::string exit_proc;
+    EXPECT_CALL(cpu, reset_enter()).WillRepeatedly([&]() { nenter++; });
+    EXPECT_CALL(cpu, reset_exit()).WillRepeatedly([&]() {
+        nexit++;
+        exit_proc = sc_core::sc_get_current_process_handle().name();
+        cpu.default_reset_exit();
+    });
+
+    // finish elaboration, the initial reset completes immediately
     EXPECT_CALL(cpu, handle_clock_update(0, DEFCLK)).Times(1);
     sc_core::sc_start(sc_core::SC_ZERO_TIME);
+    EXPECT_EQ(nenter, 1);
+    EXPECT_EQ(nexit, 1);
+    EXPECT_EQ(exit_proc, "");
 
     sc_core::sc_time quantum(1.0, sc_core::SC_SEC);
     sc_core::sc_time cycle = cpu.clock_cycle();
@@ -145,15 +160,33 @@ TEST(processor, processor) {
     EXPECT_FALSE(stats[0].irq_status);
     EXPECT_FALSE(stats[1].irq_status);
 
-    // test processor::reset
-    EXPECT_CALL(cpu, reset()).WillOnce([&]() { cpu.processor::reset(); });
+    // test processor::reset: reset is entered when rst rises and exited on
+    // the processor thread once rst is low again
     EXPECT_CALL(cpu, simulate2(_)).Times(0);
     cpu.rst_out = true;
+    EXPECT_EQ(nenter, 2);
     sc_core::sc_start(10 * quantum);
+    EXPECT_EQ(nexit, 1);
     cpu.rst_out = false;
 
     EXPECT_CALL(cpu, simulate2(quantum / cycle)).Times(10);
     sc_core::sc_start(10 * quantum);
+    EXPECT_EQ(nenter, 2);
+    EXPECT_EQ(nexit, 2);
+    EXPECT_EQ(exit_proc, "CPU.processor_thread");
+
+    // a reset pulse while simulating is entered immediately and exited
+    // before the next simulate
+    EXPECT_CALL(cpu, simulate2(quantum / cycle))
+        .WillOnce([&](size_t) {
+            cpu.rst_out.pulse();
+            EXPECT_EQ(nenter, 3);
+            EXPECT_EQ(nexit, 2);
+        })
+        .WillOnce([&](size_t) { EXPECT_EQ(nexit, 3); });
+    sc_core::sc_start(2 * quantum);
+    EXPECT_EQ(nenter, 3);
+    EXPECT_EQ(nexit, 3);
 
     // test processor::handle_clock_update
     EXPECT_CALL(cpu, simulate2(_)).Times(0);

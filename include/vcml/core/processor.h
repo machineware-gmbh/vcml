@@ -41,6 +41,11 @@ private:
     double m_run_time;
     bool m_async;
 
+    atomic<bool> m_reset_requested;
+    sc_event m_reset_ev;
+
+    void handle_reset_request();
+
     std::mutex m_cycle_mtx;
     std::unordered_map<sc_process_b*, u64> m_cycle_count;
 
@@ -96,6 +101,7 @@ public:
     double get_cps() const { return cycle_count() / m_run_time; }
 
     virtual void reset() override;
+    bool is_reset_pending() const { return m_reset_requested; }
 
     bool get_irq_stats(size_t irq, irq_stats& stats) const;
 
@@ -131,6 +137,9 @@ protected:
     virtual const char* arch() override;
 
     virtual void wait_for_interrupt(sc_event& ev);
+
+    virtual void reset_enter();
+    virtual void reset_exit();
 };
 
 template <typename T>
