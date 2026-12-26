@@ -202,7 +202,12 @@ void loader::load_elf(const string& filename, u64 offset) {
                     seg.phys + seg.size - 1);
 
         if (u8* image = allocate_image(seg, offset)) {
-            reader.read_segment(seg, image);
+            try {
+                reader.read_segment(seg, image);
+            } catch (mwr::report&) {
+                memset(image, 0, seg.size);
+                reader.read_segment(seg, image);
+            }
         } else {
             vector<u8> buffer(seg.size);
             reader.read_segment(seg, buffer.data());
