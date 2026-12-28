@@ -43,8 +43,7 @@ enum opentitan_ctrl_bits : u32 {
     CTRL_LLPBK = bit(5),
     CTRL_PARITY_EN = bit(6),
     CTRL_PARITY_ODD = bit(7),
-    CTRL_MASK = CTRL_TX | CTRL_RX | CTRL_NF | CTRL_SLPBK | CTRL_LLPBK |
-        CTRL_PARITY_EN | CTRL_PARITY_ODD | CTRL_RXBLVL::MASK | CTRL_NCO::MASK,
+    CTRL_MASK = bitmask(3) | bitmask(6, 4) | CTRL_NCO::MASK,
 };
 
 enum opentitan_status_bits : u32 {
@@ -93,7 +92,7 @@ bool opentitan::is_tx_full() const {
 }
 
 size_t opentitan::rx_watermark() const {
-    u32 val = get_field<FIFO_CTRL_RXILVL>(fifo_ctrl);
+    u32 val = fifo_ctrl.get_field<FIFO_CTRL_RXILVL>();
     switch (val) {
     case 0x0:
         return 1;
@@ -116,7 +115,7 @@ size_t opentitan::rx_watermark() const {
 }
 
 size_t opentitan::tx_watermark() const {
-    u32 val = get_field<FIFO_CTRL_TXILVL>(fifo_ctrl);
+    u32 val = fifo_ctrl.get_field<FIFO_CTRL_TXILVL>();
     switch (val) {
     case 0x0:
         return 1;
@@ -416,13 +415,13 @@ opentitan::~opentitan() {
 void opentitan::reset() {
     peripheral::reset();
 
-    m_tx_fifo = {};
     m_rx_fifo = {};
+    m_tx_fifo = {};
 
     m_txev.cancel();
 
-    update_serial();
     update_irq();
+    update_serial();
 }
 
 VCML_EXPORT_MODEL(vcml::serial::opentitan, name, args) {
