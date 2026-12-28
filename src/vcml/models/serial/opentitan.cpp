@@ -13,7 +13,7 @@
 namespace vcml {
 namespace serial {
 
-enum intr_bits : u32 {
+enum opentitan_intr_bits : u32 {
     INTR_TX_WATERMARK = bit(0),
     INTR_RX_WATERMARK = bit(1),
     INTR_TX_DONE = bit(2),
@@ -22,27 +22,33 @@ enum intr_bits : u32 {
     INTR_RX_BREAK_ERR = bit(5),
     INTR_RX_TIMEOUT = bit(6),
     INTR_RX_PARITY_ERR = bit(7),
-    INTR_TX_EMPTY = bit(8)
+    INTR_TX_EMPTY = bit(8),
+    INTR_RW1C = bitmask(6, 2),
+    INTR_MASK = bitmask(9),
 };
 
-enum alert_test_bits : u32 {
+enum opentitan_alert_test_bits : u32 {
     ALERT_TEST_FATAL_FAULT = bit(0),
     ALERT_TEST_REGWEN = bit(31)
 };
 
-enum ctrl_bits : u32 {
+using CTRL_RXBLVL = field<8, 2, u32>;
+using CTRL_NCO = field<16, 16, u32>;
+
+enum opentitan_ctrl_bits : u32 {
     CTRL_TX = bit(0),
     CTRL_RX = bit(1),
     CTRL_NF = bit(2),
     CTRL_SLPBK = bit(4),
     CTRL_LLPBK = bit(5),
     CTRL_PARITY_EN = bit(6),
-    CTRL_PARITY_ODD = bit(7)
+    CTRL_PARITY_ODD = bit(7),
+    CTRL_MASK = CTRL_TX | CTRL_RX | CTRL_NF | CTRL_SLPBK | CTRL_LLPBK |
+                CTRL_PARITY_EN | CTRL_PARITY_ODD | CTRL_RXBLVL::MASK |
+                CTRL_NCO::MASK,
 };
 
-using CTRL_NCO = field<16, 16, u32>;
-
-enum status_bits : u32 {
+enum opentitan_status_bits : u32 {
     STATUS_TXFULL = bit(0),
     STATUS_RXFULL = bit(1),
     STATUS_TXEMPTY = bit(2),
@@ -51,7 +57,7 @@ enum status_bits : u32 {
     STATUS_RXEMPTY = bit(5)
 };
 
-enum fifo_ctrl_bits : u32 {
+enum opentitan_fifo_ctrl_bits : u32 {
     FIFO_CTRL_RXRST = bit(0),
     FIFO_CTRL_TXRST = bit(1)
 };
@@ -62,9 +68,12 @@ using FIFO_CTRL_TXILVL = field<5, 3, u32>;
 using FIFO_STATUS_TXLVL = field<0, 8, u32>;
 using FIFO_STATUS_RXLVL = field<16, 8, u32>;
 
-enum ovrd_bits : u32 { OVRD_TXEN = bit(0) };
+enum opentitan_ovrd_bits : u32 {
+    OVRD_TXEN = bit(0),
+    OVRD_TXVAL = bit(1),
+};
 
-enum timeout_ctrl_bits : u32 { TIMEOUT_CTRL_EN = bit(31) };
+enum opentitan_timeout_ctrl_bits : u32 { TIMEOUT_CTRL_EN = bit(31) };
 
 using TIMEOUT_CTRL_VAL = field<0, 24, u32>;
 
@@ -126,21 +135,30 @@ size_t opentitan::tx_watermark() const {
     }
 }
 
-void opentitan::update_baud() {
+void opentitan::update_serial() {
     u32 nco = ctrl.get_field<CTRL_NCO>();
     serial_tx.set_baud((u64)nco * clock_hz() >> 20);
+
+    serial_parity parity = SERIAL_PARITY_NONE;
+    if (ctrl & CTRL_PARITY_EN) {
+        bool odd = ctrl & CTRL_PARITY_ODD;
+        parity = odd ? SERIAL_PARITY_ODD : SERIAL_PARITY_EVEN;
+    }
+
+    serial_tx.set_parity(parity);
 }
 
 void opentitan::update_irq() {
-    tx_watermark_irq = intr_enable & intr_state & INTR_TX_WATERMARK;
-    rx_watermark_irq = intr_enable & intr_state & INTR_RX_WATERMARK;
-    tx_done_irq = intr_enable & intr_state & INTR_TX_DONE;
-    rx_overflow_irq = intr_enable & intr_state & INTR_RX_OVERFLOW;
-    rx_frame_err_irq = intr_enable & intr_state & INTR_RX_FRAME_ERR;
-    rx_break_err_irq = intr_enable & intr_state & INTR_RX_BREAK_ERR;
-    rx_timeout_irq = intr_enable & intr_state & INTR_RX_TIMEOUT;
-    rx_parity_irq = intr_enable & intr_state & INTR_RX_PARITY_ERR;
-    tx_empty_irq = intr_enable & intr_state & INTR_TX_EMPTY;
+    u32 irqs = intr_enable & intr_state;
+    tx_watermark_irq = irqs & INTR_TX_WATERMARK;
+    rx_watermark_irq = irqs & INTR_RX_WATERMARK;
+    tx_done_irq = irqs & INTR_TX_DONE;
+    rx_overflow_irq = irqs & INTR_RX_OVERFLOW;
+    rx_frame_err_irq = irqs & INTR_RX_FRAME_ERR;
+    rx_break_err_irq = irqs & INTR_RX_BREAK_ERR;
+    rx_timeout_irq = irqs & INTR_RX_TIMEOUT;
+    rx_parity_irq = irqs & INTR_RX_PARITY_ERR;
+    tx_empty_irq = irqs & INTR_TX_EMPTY;
 }
 
 void opentitan::update_rx(bool rx_overflow) {
@@ -154,7 +172,7 @@ void opentitan::update_rx(bool rx_overflow) {
     intr_state.set_bit<INTR_RX_WATERMARK>(rx_watermark_reached);
 
     if (rx_overflow)
-        intr_state.set_bit<INTR_RX_OVERFLOW>(rx_overflow);
+        intr_state.set_bit<INTR_RX_OVERFLOW>(true);
 
     update_irq();
 }
@@ -194,17 +212,17 @@ void opentitan::tx_thread() {
 }
 
 void opentitan::write_intr_state(u32 val) {
-    intr_state &= ~(val & 0xfc);
+    intr_state &= ~(val & INTR_RW1C);
     update_irq();
 }
 
 void opentitan::write_intr_enable(u32 val) {
-    intr_enable = val & 0x1ffu;
+    intr_enable = val & INTR_MASK;
     update_irq();
 }
 
 void opentitan::write_intr_test(u32 val) {
-    intr_test = val & 0x1ffu;
+    intr_test = val & INTR_MASK;
     intr_state |= intr_test;
     update_irq();
 }
@@ -217,17 +235,9 @@ void opentitan::write_alert_test(u32 val) {
 }
 
 void opentitan::write_ctrl(u32 val) {
-    ctrl = 0xffff03f7u & val;
+    ctrl = val & CTRL_MASK;
 
-    update_baud();
-
-    serial_parity parity = SERIAL_PARITY_NONE;
-    if (ctrl & CTRL_PARITY_EN) {
-        bool odd = ctrl & CTRL_PARITY_ODD;
-        parity = odd ? SERIAL_PARITY_ODD : SERIAL_PARITY_EVEN;
-    }
-
-    serial_tx.set_parity(parity);
+    update_serial();
 
     if (is_tx_enabled())
         m_txev.notify(SC_ZERO_TIME);
@@ -243,7 +253,7 @@ void opentitan::write_wdata(u32 val) {
 }
 
 void opentitan::write_fifo_ctrl(u32 val) {
-    fifo_ctrl = val & 0xfc;
+    fifo_ctrl = val & (FIFO_CTRL_RXILVL::MASK | FIFO_CTRL_TXILVL::MASK);
 
     if (val & FIFO_CTRL_RXRST)
         m_rx_fifo = {};
@@ -256,7 +266,7 @@ void opentitan::write_fifo_ctrl(u32 val) {
 }
 
 void opentitan::write_ovrd(u32 val) {
-    ovrd = 0x3u & val;
+    ovrd = val & (OVRD_TXEN | OVRD_TXVAL);
     if (OVRD_TXEN & val)
         log_warn("tx override not supported");
 }
@@ -285,7 +295,7 @@ u32 opentitan::read_fifo_status() {
 
 void opentitan::handle_clock_update(hz_t oldclk, hz_t newclk) {
     peripheral::handle_clock_update(oldclk, newclk);
-    update_baud();
+    update_serial();
 }
 
 void opentitan::rx_push(u8 data) {
@@ -311,8 +321,8 @@ void opentitan::serial_receive(u8 data) {
 opentitan::opentitan(const sc_module_name& nm):
     peripheral(nm),
     serial_host(),
-    m_tx_fifo(),
     m_rx_fifo(),
+    m_tx_fifo(),
     m_txev("txev"),
     untimed("untimed", false),
     intr_state("intr_state", 0x00, 0x101u),
@@ -339,8 +349,8 @@ opentitan::opentitan(const sc_module_name& nm):
     rx_timeout_irq("rx_timeout_irq"),
     rx_parity_irq("rx_parity_irq"),
     fatal_fault_alert("fatal_fault_alert"),
-    serial_tx("serial_tx"),
-    serial_rx("serial_rx") {
+    serial_rx("serial_rx"),
+    serial_tx("serial_tx") {
     intr_state.sync_always();
     intr_state.allow_read_write();
     intr_state.on_write(&opentitan::write_intr_state);
@@ -350,7 +360,6 @@ opentitan::opentitan(const sc_module_name& nm):
     intr_enable.on_write(&opentitan::write_intr_enable);
 
     intr_test.sync_always();
-    intr_test.allow_write_only();
     intr_test.allow_read_write();
     intr_test.on_write(&opentitan::write_intr_test);
 
@@ -393,10 +402,9 @@ opentitan::opentitan(const sc_module_name& nm):
     timeout_ctrl.allow_read_write();
     timeout_ctrl.on_write(&opentitan::write_timeout_ctrl);
 
-    serial_tx.set_baud(0);
     serial_tx.set_data_width(SERIAL_8_BITS);
-    serial_tx.set_parity(SERIAL_PARITY_NONE);
     serial_tx.set_stop_bits(SERIAL_STOP_1);
+    update_serial();
 
     SC_HAS_PROCESS(opentitan);
     SC_THREAD(tx_thread);
@@ -414,7 +422,7 @@ void opentitan::reset() {
 
     m_txev.cancel();
 
-    update_baud();
+    update_serial();
     update_irq();
 }
 

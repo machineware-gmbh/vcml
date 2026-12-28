@@ -29,8 +29,8 @@ private:
     static constexpr size_t RX_FIFO_SIZE = 64;
     static constexpr size_t TX_FIFO_SIZE = 32;
 
-    queue<u8> m_tx_fifo;
     queue<u8> m_rx_fifo;
+    queue<u8> m_tx_fifo;
     sc_event m_txev;
 
     bool is_rx_enabled() const;
@@ -42,7 +42,7 @@ private:
     size_t rx_watermark() const;
     size_t tx_watermark() const;
 
-    void update_baud();
+    void update_serial();
     void update_irq();
     void update_rx(bool rx_overflow = false);
     void update_tx(bool tx_done = false);
@@ -98,8 +98,8 @@ public:
 
     gpio_initiator_socket fatal_fault_alert;
 
-    serial_initiator_socket serial_tx;
     serial_target_socket serial_rx;
+    serial_initiator_socket serial_tx;
 
     opentitan(const sc_module_name& name);
     virtual ~opentitan();

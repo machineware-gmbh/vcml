@@ -80,8 +80,8 @@ public:
 
     serial::opentitan uart;
 
-    string received; // characters sent by the uart
-    size_t alerts;   // alerts sent by the uart
+    string received;
+    size_t alerts;
 
     opentitan_test(const sc_module_name& nm):
         test_base(nm),
@@ -158,22 +158,12 @@ public:
         received.push_back(data);
     }
 
-    // The uart sends an alert as a pulse, which is over before the test can
-    // read the alert line, so count the rising edges instead.
     virtual void gpio_notify(const gpio_target_socket& socket, bool state,
                              gpio_vector vector) override {
         if (socket == fatal_fault_alert && state)
             alerts++;
     }
 
-    // The RTL answers every full-word access to one of its registers without
-    // a bus error: reading a register that only has "wo" fields returns zero
-    // and writing a register that only has "ro" fields changes nothing. VCML
-    // registers that use allow_write_only() or allow_read_only() answer these
-    // accesses with a command error instead. The two helpers below accept
-    // both, so the tests only depend on the values of the registers.
-
-    // returns true if val holds the value of the register
     bool read_reg(const reg_desc& reg, u32& val) {
         val = ~reg.reset;
         tlm_response_status rs = out.readw(reg.addr, val);
@@ -191,7 +181,6 @@ public:
         return false;
     }
 
-    // returns true if the uart accepted the write
     bool write_reg(const reg_desc& reg, u32 val) {
         tlm_response_status rs = out.writew(reg.addr, val);
         if (rs == TLM_OK_RESPONSE)
@@ -233,12 +222,6 @@ public:
     void test_reset_values() {
         expect_reset_values("after power-on");
 
-        // Move as many registers as possible away from their reset values.
-        // TX and RX stay disabled, so the character written to WDATA remains
-        // in the TX FIFO and nothing is received. That also changes the TX
-        // bits of INTR_STATE and STATUS and the TX level in FIFO_STATUS.
-        // Writing zero to ALERT_TEST clears its regwen bit (rw0c), which
-        // only a reset sets again.
         const struct {
             u64 addr;
             u32 data;
@@ -307,14 +290,8 @@ public:
 
     void test_reserved() {
         for (const reg_desc& reg : REGS) {
-            // all bits outside of the "Reset mask" from registers.md
             u32 reserved = ~reg.mask;
 
-            // Set only the reserved bits, so that the write does not enable
-            // or trigger anything. Two registers react to the zeros in their
-            // fields nonetheless: WDATA puts a zero character into the TX
-            // FIFO and ALERT_TEST clears its regwen bit. Neither of them
-            // affects reserved bits.
             write_reg(reg, reserved);
 
             u32 val;
@@ -344,7 +321,7 @@ public:
             { "rx_timeout", bit(6) },   { "rx_parity_err", bit(7) },
         };
 
-        const u32 rw1c = 0xfc; // all of the fields above
+        const u32 rw1c = 0xfc;
         const reg_desc& intr_state = find_reg(INTR_STATE);
         const reg_desc& intr_test = find_reg(INTR_TEST);
 
@@ -540,14 +517,9 @@ public:
         INTR_TX_DONE = bit(2),
     };
 
-    // CTRL.NCO = 0x8000 yields 3125000 baud with the 100 MHz clock of the
-    // uart, so every bit takes 320 ns. A character needs ten of them without
-    // parity: a start bit, eight data bits and a stop bit.
-    const u32 tx_nco = 0x8000;
+    const u32 tx_nco = 0x8000; // = 3125000 baud rate
     const sc_time tx_bit = sc_time(320, SC_NS);
 
-    // Time to wait until the uart must have sent the given number of
-    // characters. The RTL may need up to one bit until it starts sending.
     sc_time tx_time(size_t chars) const { return (10.0 * chars + 2) * tx_bit; }
 
     u32 read_status() {
@@ -567,8 +539,6 @@ public:
             ASSERT_TRUE(write_reg(find_reg(WDATA), (u8)c));
     }
 
-    // The uart has characters left to send: TXIDLE is clear and tx_done is
-    // neither pending nor is its irq line high.
     void expect_tx_pending(const string& when) {
         EXPECT_FALSE(read_status() & STATUS_TXIDLE)
             << "STATUS.TXIDLE is set " << when;
@@ -577,8 +547,6 @@ public:
         EXPECT_FALSE(tx_done_irq) << "tx_done irq line is high " << when;
     }
 
-    // The uart has sent exactly the characters of data, its TX FIFO is empty
-    // and tx_done is pending, which raises its irq line.
     void expect_tx_done(const string& data, const string& when) {
         EXPECT_EQ(received, data) << "wrong characters received " << when;
 
@@ -599,7 +567,6 @@ public:
         ASSERT_TRUE(write_reg(find_reg(INTR_ENABLE), INTR_TX_DONE));
         ASSERT_TRUE(write_reg(find_reg(CTRL), tx_nco << 16 | CTRL_TX));
 
-        // a single character first, then more than one to see their order
         for (string data : { "U", "OpenTitan" }) {
             received.clear();
             write_wdata(data);
@@ -652,9 +619,6 @@ public:
         INTR_RX_ERRORS = 0xf8, // overflow, frame, break, timeout and parity
     };
 
-    // Sends the characters to the uart, one after the other, the way a
-    // device does that matches CTRL.NCO = tx_nco and the reset value of
-    // CTRL.PARITY_EN: with 3125000 baud and without parity.
     void send_chars(const string& data) {
         serial_tx.set_baud(3125000);
         serial_tx.set_data_width(SERIAL_8_BITS);
@@ -673,7 +637,6 @@ public:
         return (val >> 16) & 0xff;
     }
 
-    // Reads the given number of characters from RDATA
     string read_rdata(size_t count) {
         string data;
         for (size_t i = 0; i < count; i++) {
@@ -686,9 +649,6 @@ public:
         return data;
     }
 
-    // The RX FIFO is empty and the receiver is not busy with a character.
-    // FIFO_CTRL.RXILVL is zero in these tests, so rx_watermark is pending
-    // as long as the RX FIFO holds at least one character, but not now.
     void expect_rx_empty(const string& when) {
         u32 status = read_status();
         EXPECT_TRUE(status & STATUS_RXEMPTY)
@@ -703,15 +663,10 @@ public:
             << "rx_watermark irq line is high " << when;
     }
 
-    // The RX FIFO holds the given number of characters, which the uart has
-    // received completely and without errors. rx_watermark is pending and
-    // raises its irq line.
     void expect_rx_chars(size_t count, const string& when) {
         u32 status = read_status();
         EXPECT_FALSE(status & STATUS_RXEMPTY)
             << "STATUS.RXEMPTY is set " << when;
-        // EXPECT_TRUE(status & STATUS_RXIDLE)
-        //     << "STATUS.RXIDLE is clear " << when;
         EXPECT_EQ(read_rx_level(), count)
             << "wrong FIFO_STATUS.RXLVL " << when;
 
@@ -730,7 +685,6 @@ public:
         ASSERT_TRUE(write_reg(find_reg(CTRL), tx_nco << 16 | CTRL_RX));
         expect_rx_empty("before receiving");
 
-        // a single character first, then more than one to see their order
         for (string data : { "U", "OpenTitan" }) {
             send_chars(data);
             expect_rx_chars(data.length(), "after receiving \"" + data + "\"");
@@ -789,8 +743,6 @@ public:
         INTR_TX_WATERMARK = bit(0),
     };
 
-    // Watermarks in characters that FIFO_CTRL.TXILVL and FIFO_CTRL.RXILVL
-    // select, starting with the value zero. All other values are reserved.
     static constexpr size_t TX_WATERMARKS[] = { 1, 2, 4, 8, 16 };
     static constexpr size_t RX_WATERMARKS[] = { 1, 2, 4, 8, 16, 32, 62 };
 
@@ -802,17 +754,13 @@ public:
         ASSERT_TRUE(write_reg(find_reg(FIFO_CTRL), rxilvl << 2));
     }
 
-    // Empties both FIFOs and disables TX, RX and all interrupts
     void reset_uart() {
         reset_out.pulse();
         wait(SC_ZERO_TIME);
     }
 
-    // The interrupt, which must be enabled, is pending or not and its irq
-    // line shows the same.
     void expect_intr(const char* name, u32 intr, bool pending,
                      const string& when) {
-        // give the uart one clock cycle to update the interrupt
         wait(clock_cycle());
 
         EXPECT_EQ((read_intr_state() & intr) != 0, pending)
@@ -935,10 +883,6 @@ public:
         INTR_TX_EMPTY = bit(8),
     };
 
-    // The FIFO reset tests use watermarks of four characters for both FIFOs
-    // and put six characters into each of them. That clears tx_watermark
-    // and tx_empty and makes rx_watermark pending, so that a FIFO reset
-    // changes all three of them.
     const u32 fifo_ilvl = 2 << 5 | 2 << 2;
     const string fifo_tx_data = "abcdef";
     const string fifo_rx_data = "uvwxyz";
@@ -999,8 +943,6 @@ public:
         expect_intr("rx_watermark", INTR_RX_WATERMARK, false, when);
     }
 
-    // TXRST and RXRST are write-only and read zero. The watermarks written
-    // together with them are stored.
     void expect_fifo_ilvl(const string& when) {
         u32 val = 0;
         ASSERT_TRUE(read_reg(find_reg(FIFO_CTRL), val));
@@ -1068,12 +1010,9 @@ public:
         INTR_RX_OVERFLOW = bit(3),
     };
 
-    // FIFO depths in characters
     static constexpr size_t TX_FIFO_DEPTH = 32;
     static constexpr size_t RX_FIFO_DEPTH = 64;
 
-    // Returns count different characters, starting with '0'. None of them
-    // is '~' or '!', which the tests use for characters that get dropped.
     static string make_chars(size_t count) {
         string data;
         for (size_t i = 0; i < count; i++)
@@ -1201,9 +1140,6 @@ public:
         ALERT_TEST_REGWEN = bit(31),
     };
 
-    // Writes val to ALERT_TEST and expects that the uart sends one alert or
-    // none. Afterwards regwen must read as given and fatal_fault, which is
-    // write-only, as zero.
     void check_alert_test(u32 val, bool alert, bool regwen,
                           const string& state) {
         const string when = mkstr("after writing 0x%08x to ALERT_TEST ", val) +
@@ -1260,11 +1196,8 @@ public:
         CTRL_LLPBK = bit(5),
     };
 
-    // CTRL for the loopback tests, without the loopback bits
     const u32 loopback_ctrl = tx_nco << 16 | CTRL_TX | CTRL_RX;
 
-    // System loopback connects the transmitter to the receiver inside of
-    // the uart and keeps the TX line idle.
     void test_system_loopback() {
         ASSERT_EQ(uart_clk.get_hz(), 100 * MHz);
         ASSERT_TRUE(write_reg(find_reg(INTR_ENABLE),
@@ -1272,7 +1205,6 @@ public:
         ASSERT_TRUE(write_reg(find_reg(CTRL), loopback_ctrl | CTRL_SLPBK));
         received.clear();
 
-        // a single character first, then more than one to see their order
         for (string data : { "U", "OpenTitan" }) {
             const string when = "after sending \"" + data +
                                 "\" in system loopback";
@@ -1305,8 +1237,6 @@ public:
         expect_rx_empty("after sending without system loopback");
     }
 
-    // The receiver listens to the transmitter in system loopback, not to
-    // the RX line.
     void test_system_loopback_external() {
         ASSERT_EQ(uart_clk.get_hz(), 100 * MHz);
         ASSERT_TRUE(write_reg(find_reg(INTR_ENABLE), INTR_RX_WATERMARK));
@@ -1318,15 +1248,12 @@ public:
             "loopback");
     }
 
-    // Line loopback connects the RX line to the TX line. The receiver sees
-    // an idle line instead.
     void test_line_loopback() {
         ASSERT_EQ(uart_clk.get_hz(), 100 * MHz);
         ASSERT_TRUE(write_reg(find_reg(INTR_ENABLE),
                               INTR_TX_DONE | INTR_RX_WATERMARK));
         ASSERT_TRUE(write_reg(find_reg(CTRL), loopback_ctrl | CTRL_LLPBK));
 
-        // a single character first, then more than one to see their order
         for (string data : { "U", "OpenTitan" }) {
             const string when = "after sending \"" + data +
                                 "\" to the uart in line loopback";
@@ -1350,9 +1277,6 @@ public:
             << "wrong character received after disabling line loopback";
     }
 
-    // Line loopback bypasses transmitter and receiver: it works without
-    // CTRL.TX and CTRL.RX and what the transmitter sends does not reach the
-    // TX line.
     void test_line_loopback_bypass() {
         ASSERT_EQ(uart_clk.get_hz(), 100 * MHz);
         ASSERT_TRUE(write_reg(find_reg(INTR_ENABLE), INTR_RX_WATERMARK));
