@@ -44,8 +44,7 @@ enum opentitan_ctrl_bits : u32 {
     CTRL_PARITY_EN = bit(6),
     CTRL_PARITY_ODD = bit(7),
     CTRL_MASK = CTRL_TX | CTRL_RX | CTRL_NF | CTRL_SLPBK | CTRL_LLPBK |
-                CTRL_PARITY_EN | CTRL_PARITY_ODD | CTRL_RXBLVL::MASK |
-                CTRL_NCO::MASK,
+        CTRL_PARITY_EN | CTRL_PARITY_ODD | CTRL_RXBLVL::MASK | CTRL_NCO::MASK,
 };
 
 enum opentitan_status_bits : u32 {
@@ -183,14 +182,14 @@ void opentitan::update_tx(bool tx_done) {
     status.set_bit<STATUS_TXIDLE>(tx_fifo_empty);
     intr_state.set_bit<INTR_TX_EMPTY>(tx_fifo_empty);
 
-    if (tx_done)
-        intr_state.set_bit<INTR_TX_DONE>(true);
-
     bool tx_fifo_full = m_tx_fifo.size() == TX_FIFO_SIZE;
     status.set_bit<STATUS_TXFULL>(tx_fifo_full);
 
     bool tx_watermark_reached = m_tx_fifo.size() < tx_watermark();
     intr_state.set_bit<INTR_TX_WATERMARK>(tx_watermark_reached);
+
+    if (tx_done)
+        intr_state.set_bit<INTR_TX_DONE>(true);
 
     update_irq();
 }
