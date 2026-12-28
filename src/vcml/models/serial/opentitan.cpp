@@ -359,6 +359,7 @@ opentitan::opentitan(const sc_module_name& nm):
 
     intr_test.sync_always();
     intr_test.allow_read_write();
+    intr_test.read_zero();
     intr_test.on_write(&opentitan::write_intr_test);
 
     alert_test.sync_always();
