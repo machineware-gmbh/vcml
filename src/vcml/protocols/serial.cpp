@@ -170,7 +170,7 @@ void serial_base_target_socket::stub_socket(void* data) {
 }
 
 sc_time serial_initiator_socket::cycle() const {
-    double symbols = 2.0;
+    double symbols = 1.0 + m_width;
     if (m_parity != SERIAL_PARITY_NONE)
         symbols += 1.0;
 
