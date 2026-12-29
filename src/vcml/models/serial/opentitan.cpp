@@ -178,7 +178,7 @@ void opentitan::update_rx(bool rx_overflow) {
 void opentitan::update_tx(bool tx_done) {
     bool tx_fifo_empty = m_tx_fifo.size() == 0;
     status.set_bit<STATUS_TXEMPTY>(tx_fifo_empty);
-    status.set_bit<STATUS_TXIDLE>(tx_fifo_empty);
+    status.set_bit<STATUS_TXIDLE>(tx_fifo_empty && !m_tx_busy);
     intr_state.set_bit<INTR_TX_EMPTY>(tx_fifo_empty);
 
     bool tx_fifo_full = m_tx_fifo.size() == TX_FIFO_SIZE;
@@ -202,8 +202,20 @@ void opentitan::tx_thread() {
             else if (!(ctrl & CTRL_LLPBK))
                 serial_tx.send(m_tx_fifo.front());
             m_tx_fifo.pop();
-            if (!untimed)
-                wait(serial_tx.cycle());
+
+            m_tx_busy = true;
+            update_tx();
+
+            if (!untimed) {
+                m_txdone.cancel();
+                m_txdone.notify(serial_tx.cycle());
+                wait(m_txdone);
+
+                if (!m_tx_busy)
+                    continue;
+            }
+
+            m_tx_busy = false;
             update_tx(m_tx_fifo.empty());
         }
     }
@@ -321,7 +333,9 @@ opentitan::opentitan(const sc_module_name& nm):
     serial_host(),
     m_rx_fifo(),
     m_tx_fifo(),
+    m_tx_busy(false),
     m_txev("txev"),
+    m_txdone("txdone"),
     untimed("untimed", false),
     intr_state("intr_state", 0x00, 0x101u),
     intr_enable("intr_enable", 0x04, 0),
@@ -420,6 +434,11 @@ void opentitan::reset() {
     m_tx_fifo = {};
 
     m_txev.cancel();
+
+    if (m_tx_busy) {
+        m_tx_busy = false;
+        m_txdone.notify(SC_ZERO_TIME);
+    }
 
     update_irq();
     update_serial();

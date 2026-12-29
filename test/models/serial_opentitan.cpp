@@ -135,6 +135,8 @@ public:
         add_test("baud", &opentitan_test::test_baud);
         add_test("tx", &opentitan_test::test_tx);
         add_test("tx_disabled", &opentitan_test::test_tx_disabled);
+        add_test("tx_reset", &opentitan_test::test_tx_reset);
+        add_test("tx_busy", &opentitan_test::test_tx_busy);
         add_test("rx", &opentitan_test::test_rx);
         add_test("rx_disabled", &opentitan_test::test_rx_disabled);
         add_test("tx_watermark", &opentitan_test::test_tx_watermark);
@@ -609,6 +611,114 @@ public:
 
         wait(tx_time(data.length()));
         expect_tx_done(data, "after enabling TX");
+    }
+
+    void expect_tx_reset(const string& when) {
+        u32 status = read_status();
+        EXPECT_TRUE(status & STATUS_TXEMPTY)
+            << "STATUS.TXEMPTY is clear " << when;
+        EXPECT_TRUE(status & STATUS_TXIDLE)
+            << "STATUS.TXIDLE is clear " << when;
+        EXPECT_FALSE(read_intr_state() & INTR_TX_DONE)
+            << "INTR_STATE.tx_done is set " << when;
+        EXPECT_FALSE(tx_done_irq) << "tx_done irq line is high " << when;
+    }
+
+    void test_tx_reset() {
+        ASSERT_EQ(uart_clk.get_hz(), 100 * MHz);
+        ASSERT_TRUE(write_reg(find_reg(INTR_ENABLE), INTR_TX_DONE));
+        ASSERT_TRUE(write_reg(find_reg(CTRL), tx_nco << 16 | CTRL_TX));
+
+        // a reset in the middle of a character must not report tx_done once
+        // the time of that character has passed
+        received.clear();
+        write_wdata("a");
+        wait(tx_bit);
+        expect_tx_pending("one bit after writing a character");
+
+        reset_uart();
+        expect_tx_reset("right after a reset during TX");
+        wait(tx_time(1));
+        expect_tx_reset("one character after a reset during TX");
+
+        // the same holds if software enables TX again before the time of
+        // the interrupted character has passed
+        ASSERT_TRUE(write_reg(find_reg(INTR_ENABLE), INTR_TX_DONE));
+        ASSERT_TRUE(write_reg(find_reg(CTRL), tx_nco << 16 | CTRL_TX));
+        write_wdata("b");
+        wait(tx_bit);
+        expect_tx_pending("one bit after writing a character");
+
+        reset_uart();
+        ASSERT_TRUE(write_reg(find_reg(INTR_ENABLE), INTR_TX_DONE));
+        ASSERT_TRUE(write_reg(find_reg(CTRL), tx_nco << 16 | CTRL_TX));
+        wait(tx_time(1));
+        expect_tx_reset("one character after reset and enabling TX");
+
+        // the reset leaves the transmitter idle: it sends the next character
+        // right away and reports tx_done once that character is done
+        write_wdata("c");
+        wait(tx_bit);
+        expect_tx_pending("one bit after writing a character");
+
+        reset_uart();
+        ASSERT_TRUE(write_reg(find_reg(INTR_ENABLE), INTR_TX_DONE));
+        ASSERT_TRUE(write_reg(find_reg(CTRL), tx_nco << 16 | CTRL_TX));
+        write_wdata("d");
+        wait(tx_bit);
+        EXPECT_EQ(received, "abcd")
+            << "character written after a reset during TX was not sent";
+        expect_tx_pending("one bit after writing a character after reset");
+
+        wait(tx_time(1));
+        expect_tx_done("abcd", "after sending a character after reset");
+    }
+
+    void expect_tx_busy(const string& when) {
+        EXPECT_EQ(read_tx_level(), 0u)
+            << "FIFO_STATUS.TXLVL is not zero " << when;
+        EXPECT_TRUE(read_status() & STATUS_TXEMPTY)
+            << "STATUS.TXEMPTY is clear " << when;
+        expect_intr("tx_empty", INTR_TX_EMPTY, true, when);
+        expect_intr("tx_watermark", INTR_TX_WATERMARK, true, when);
+        expect_tx_pending(when);
+    }
+
+    void test_tx_busy() {
+        ASSERT_EQ(uart_clk.get_hz(), 100 * MHz);
+
+        reset_uart();
+        ASSERT_TRUE(write_reg(find_reg(INTR_ENABLE), INTR_TX_WATERMARK |
+                                                         INTR_TX_DONE |
+                                                         INTR_TX_EMPTY));
+        ASSERT_TRUE(write_reg(find_reg(CTRL), tx_nco << 16 | CTRL_TX));
+
+        received.clear();
+        write_wdata("a");
+        wait(tx_bit);
+        expect_tx_busy("while sending the last character");
+
+        wait(tx_time(1));
+        expect_tx_done("a", "after sending the last character");
+        ASSERT_TRUE(write_reg(find_reg(INTR_STATE), INTR_TX_DONE));
+
+        // writing FIFO_CTRL does not end the character that is being sent
+        for (u32 val : { 0u, (u32)FIFO_CTRL_TXRST }) {
+            const string when = mkstr(
+                "after writing 0x%x to FIFO_CTRL "
+                "while sending the last character",
+                val);
+
+            received.clear();
+            write_wdata("b");
+            wait(tx_bit);
+            ASSERT_TRUE(write_reg(find_reg(FIFO_CTRL), val));
+            expect_tx_busy(when);
+
+            wait(tx_time(1));
+            expect_tx_done("b", "one character " + when);
+            ASSERT_TRUE(write_reg(find_reg(INTR_STATE), INTR_TX_DONE));
+        }
     }
 
     enum rx_bits : u32 {

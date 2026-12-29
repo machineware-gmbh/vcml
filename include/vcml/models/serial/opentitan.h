@@ -31,7 +31,9 @@ private:
 
     queue<u8> m_rx_fifo;
     queue<u8> m_tx_fifo;
+    bool m_tx_busy;
     sc_event m_txev;
+    sc_event m_txdone;
 
     bool is_rx_enabled() const;
     bool is_tx_enabled() const;
