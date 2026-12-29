@@ -156,6 +156,7 @@ add_library(vcml STATIC
     ${src}/vcml/models/serial/cdns.cpp
     ${src}/vcml/models/serial/sifive.cpp
     ${src}/vcml/models/serial/uartlite.cpp
+    ${src}/vcml/models/serial/opentitan.cpp
     ${src}/vcml/models/timers/rtc1742.cpp
     ${src}/vcml/models/timers/nrf51.cpp
     ${src}/vcml/models/block/backend_file.cpp
