@@ -688,7 +688,7 @@ public:
         ASSERT_EQ(uart_clk.get_hz(), 100 * MHz);
 
         reset_uart();
-        ASSERT_TRUE(write_reg(find_reg(INTR_ENABLE), INTR_TX_WATERMARK |
+        ASSERT_TRUE(write_reg(find_reg(INTR_ENABLE), (u32)INTR_TX_WATERMARK |
                                                          INTR_TX_DONE |
                                                          INTR_TX_EMPTY));
         ASSERT_TRUE(write_reg(find_reg(CTRL), tx_nco << 16 | CTRL_TX));
@@ -1001,7 +1001,7 @@ public:
     void fill_fifos() {
         ASSERT_EQ(uart_clk.get_hz(), 100 * MHz);
         ASSERT_TRUE(write_reg(find_reg(INTR_ENABLE),
-                              INTR_TX_WATERMARK | INTR_RX_WATERMARK |
+                              (u32)INTR_TX_WATERMARK | INTR_RX_WATERMARK |
                                   INTR_TX_DONE | INTR_TX_EMPTY));
         ASSERT_TRUE(write_reg(find_reg(FIFO_CTRL), fifo_ilvl));
         ASSERT_TRUE(write_reg(find_reg(CTRL), tx_nco << 16 | CTRL_RX));
@@ -1311,7 +1311,7 @@ public:
     void test_system_loopback() {
         ASSERT_EQ(uart_clk.get_hz(), 100 * MHz);
         ASSERT_TRUE(write_reg(find_reg(INTR_ENABLE),
-                              INTR_TX_DONE | INTR_RX_WATERMARK));
+                              (u32)INTR_TX_DONE | INTR_RX_WATERMARK));
         ASSERT_TRUE(write_reg(find_reg(CTRL), loopback_ctrl | CTRL_SLPBK));
         received.clear();
 
@@ -1361,7 +1361,7 @@ public:
     void test_line_loopback() {
         ASSERT_EQ(uart_clk.get_hz(), 100 * MHz);
         ASSERT_TRUE(write_reg(find_reg(INTR_ENABLE),
-                              INTR_TX_DONE | INTR_RX_WATERMARK));
+                              (u32)INTR_TX_DONE | INTR_RX_WATERMARK));
         ASSERT_TRUE(write_reg(find_reg(CTRL), loopback_ctrl | CTRL_LLPBK));
 
         for (string data : { "U", "OpenTitan" }) {
