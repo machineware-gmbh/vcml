@@ -10,6 +10,10 @@
 
 #include "vcml/ui/vnc.h"
 
+#ifdef HAVE_ZLIB
+#include <zlib.h>
+#endif
+
 namespace vcml {
 namespace ui {
 
@@ -218,6 +222,10 @@ static bool operator!=(const vnc_pixelformat& a, const vnc_pixelformat& b) {
     return !operator==(a, b);
 }
 
+static bool vnc_channel_fits(u16 max, u8 off, u8 bpp) {
+    return off < bpp && max <= bitmask(bpp - off);
+}
+
 static u32 vnc_read_pixel(u32 x, u32 y, const u8* fb, const videomode& vm) {
     const u8* ptr = fb + y * vm.stride + x * vm.bpp;
     switch (vm.bpp) {
@@ -299,6 +307,258 @@ static void vnc_encode_hextile(vector<u8>& d, u32 x, u32 y, u32 w, u32 h,
 
     vnc_encode_hextile(d, x, y, w, h);
 }
+
+#ifdef HAVE_ZLIB
+
+struct vnc_cpixel {
+    u32 mask;  // bits of a pixel that hold color information
+    u32 shift; // bits of a pixel below the bytes that get transmitted
+    u32 size;  // bytes per compressed pixel
+    bool big;  // most significant byte goes first
+};
+
+// ZRLE drops the unused byte of 32bit pixels, if the color information fits
+// into the three least significant or the three most significant bytes (RFC
+// 6143, section 7.7.5). The RFC also wants the depth to be 24 or less, but
+// clients decide this using the color masks alone and ignore the depth.
+static vnc_cpixel vnc_cpixel_from_format(const vnc_pixelformat& fmt) {
+    vnc_cpixel cpx{};
+    cpx.mask = (u32)fmt.rmax << fmt.roff | (u32)fmt.gmax << fmt.goff |
+               (u32)fmt.bmax << fmt.boff;
+    cpx.shift = 0;
+    cpx.size = fmt.bpp / 8;
+    cpx.big = fmt.endian;
+
+    if (fmt.bpp == 32) {
+        if (!(cpx.mask & 0xff000000)) {
+            cpx.size = 3;
+        } else if (!(cpx.mask & 0x000000ff)) {
+            cpx.size = 3;
+            cpx.shift = 8;
+        }
+    }
+
+    return cpx;
+}
+
+static void vnc_emit_cpixel(vector<u8>& out, u32 pixel,
+                            const vnc_cpixel& cpx) {
+    pixel >>= cpx.shift;
+    for (u32 i = 0; i < cpx.size; i++) {
+        u32 byte = cpx.big ? cpx.size - 1 - i : i;
+        out.push_back((u8)(pixel >> (byte * 8)));
+    }
+}
+
+static size_t vnc_zrle_runlen_size(size_t len) {
+    return (len - 1) / 255 + 1;
+}
+
+static void vnc_emit_zrle_runlen(vector<u8>& out, size_t len) {
+    for (len--; len >= 255; len -= 255)
+        out.push_back(255);
+    out.push_back((u8)len);
+}
+
+static size_t vnc_zrle_run(const u32* pixels, size_t pos, size_t npixels) {
+    size_t len = 1;
+    while (pos + len < npixels && pixels[pos + len] == pixels[pos])
+        len++;
+    return len;
+}
+
+static void vnc_encode_zrle(vector<u8>& out, const u32* pixels, u32 w, u32 h,
+                            const vnc_cpixel& cpx) {
+    enum zrle_subencodings : u8 {
+        ZRLE_RAW = 0,
+        ZRLE_SOLID = 1,
+        ZRLE_PACKED = 2, // 2..16, holds the palette size
+        ZRLE_RLE = 128,
+        ZRLE_PALETTE_RLE = 130, // 130..255, holds the palette size + 128
+    };
+
+    enum : size_t {
+        ZRLE_MAX_PACKED = 16,
+        ZRLE_MAX_COLORS = 127,
+    };
+
+    assert(w > 0 && w <= 64);
+    assert(h > 0 && h <= 64);
+
+    const size_t npixels = (size_t)w * h;
+
+    // the palette index of every pixel is found using a small hash table
+    // with open addressing, slots hold the palette index + 1 or 0 if unused
+    u32 palette[ZRLE_MAX_COLORS];
+    u32 keys[256];
+    u8 slots[256] = {};
+    u8 indices[64 * 64];
+    size_t ncolors = 0;
+    bool overflow = false;
+
+    size_t rle_size = 0;
+    size_t palette_rle_size = 0;
+
+    for (size_t pos = 0; pos < npixels;) {
+        u32 pixel = pixels[pos];
+        size_t len = vnc_zrle_run(pixels, pos, npixels);
+
+        rle_size += cpx.size + vnc_zrle_runlen_size(len);
+        palette_rle_size += len > 1 ? 1 + vnc_zrle_runlen_size(len) : 1;
+
+        if (!overflow) {
+            u8 slot = (u8)((pixel * 0x9e3779b1u) >> 24);
+            while (slots[slot] && keys[slot] != pixel)
+                slot++;
+
+            if (!slots[slot] && ncolors == ZRLE_MAX_COLORS) {
+                overflow = true;
+            } else {
+                if (!slots[slot]) {
+                    palette[ncolors++] = pixel;
+                    keys[slot] = pixel;
+                    slots[slot] = (u8)ncolors;
+                }
+
+                memset(indices + pos, slots[slot] - 1, len);
+            }
+        }
+
+        pos += len;
+    }
+
+    u32 bits = ncolors > 4 ? 4 : ncolors > 2 ? 2 : 1;
+
+    u8 type = ZRLE_RAW;
+    size_t size = npixels * cpx.size;
+
+    if (rle_size < size) {
+        type = ZRLE_RLE;
+        size = rle_size;
+    }
+
+    if (!overflow && ncolors <= ZRLE_MAX_PACKED) {
+        size_t rowsz = (w * bits + 7) / 8;
+        size_t packed_size = ncolors * cpx.size + h * rowsz;
+        if (packed_size < size) {
+            type = ZRLE_PACKED;
+            size = packed_size;
+        }
+    }
+
+    if (!overflow && ncolors * cpx.size + palette_rle_size < size)
+        type = ZRLE_PALETTE_RLE;
+
+    if (ncolors == 1)
+        type = ZRLE_SOLID;
+
+    switch (type) {
+    case ZRLE_RAW:
+        out.push_back(ZRLE_RAW);
+        for (size_t pos = 0; pos < npixels; pos++)
+            vnc_emit_cpixel(out, pixels[pos], cpx);
+        break;
+
+    case ZRLE_SOLID:
+        out.push_back(ZRLE_SOLID);
+        vnc_emit_cpixel(out, pixels[0], cpx);
+        break;
+
+    case ZRLE_PACKED:
+        out.push_back((u8)ncolors);
+        for (size_t i = 0; i < ncolors; i++)
+            vnc_emit_cpixel(out, palette[i], cpx);
+
+        // rows are padded to full bytes, the leftmost pixel uses the msbs
+        for (u32 y = 0; y < h; y++) {
+            u32 data = 0, nbits = 0;
+            for (u32 x = 0; x < w; x++) {
+                data = data << bits | indices[y * w + x];
+                nbits += bits;
+                if (nbits == 8) {
+                    out.push_back((u8)data);
+                    data = nbits = 0;
+                }
+            }
+
+            if (nbits > 0)
+                out.push_back((u8)(data << (8 - nbits)));
+        }
+        break;
+
+    case ZRLE_RLE:
+        out.push_back(ZRLE_RLE);
+        for (size_t pos = 0, len = 0; pos < npixels; pos += len) {
+            len = vnc_zrle_run(pixels, pos, npixels);
+            vnc_emit_cpixel(out, pixels[pos], cpx);
+            vnc_emit_zrle_runlen(out, len);
+        }
+        break;
+
+    case ZRLE_PALETTE_RLE:
+        out.push_back((u8)(ncolors + 128));
+        for (size_t i = 0; i < ncolors; i++)
+            vnc_emit_cpixel(out, palette[i], cpx);
+
+        // runs of a single pixel are sent without a length
+        for (size_t pos = 0, len = 0; pos < npixels; pos += len) {
+            len = vnc_zrle_run(pixels, pos, npixels);
+            if (len > 1) {
+                out.push_back(indices[pos] | 0x80);
+                vnc_emit_zrle_runlen(out, len);
+            } else {
+                out.push_back(indices[pos]);
+            }
+        }
+        break;
+
+    default:
+        VCML_ERROR("invalid zrle subencoding: %hhu", type);
+    }
+}
+
+class vnc_deflater
+{
+private:
+    z_stream m_stream;
+    u8 m_buffer[4096];
+
+    void deflate(vector<u8>& out, const u8* data, size_t size, int flush) {
+        m_stream.next_in = const_cast<u8*>(data);
+        m_stream.avail_in = (uInt)size;
+
+        do {
+            m_stream.next_out = m_buffer;
+            m_stream.avail_out = sizeof(m_buffer);
+            int err = ::deflate(&m_stream, flush);
+            VCML_REPORT_ON(err == Z_STREAM_ERROR, "deflate failed: %d", err);
+            size_t n = sizeof(m_buffer) - m_stream.avail_out;
+            out.insert(out.end(), m_buffer, m_buffer + n);
+        } while (m_stream.avail_out == 0);
+    }
+
+public:
+    vnc_deflater(): m_stream(), m_buffer() {
+        int err = deflateInit(&m_stream, Z_BEST_SPEED);
+        VCML_REPORT_ON(err != Z_OK, "deflateInit failed: %d", err);
+    }
+
+    ~vnc_deflater() { deflateEnd(&m_stream); }
+
+    vnc_deflater(const vnc_deflater&) = delete;
+    vnc_deflater& operator=(const vnc_deflater&) = delete;
+
+    void write(vector<u8>& out, const u8* data, size_t size) {
+        for (size_t n = 0; size > 0; data += n, size -= n) {
+            n = min<size_t>(size, 1u << 30);
+            deflate(out, data, n, Z_NO_FLUSH);
+        }
+    }
+
+    void sync(vector<u8>& out) { deflate(out, nullptr, 0, Z_SYNC_FLUSH); }
+};
+
+#endif
 
 int vnc::client() {
     const auto& clients = m_socket.clients();
@@ -597,6 +857,84 @@ void vnc::send_framebuffer_hextile() {
     }
 }
 
+#ifdef HAVE_ZLIB
+void vnc::send_framebuffer_zlib() {
+    const videomode& vm = mode();
+    const bool needs_conv = m_client != m_native;
+    const u8* fb = framebuffer();
+
+    if (!m_zlib)
+        m_zlib = new vnc_deflater();
+
+    vector<u8> row;
+    vector<u8> zdata;
+
+    auto emit = [&row](u8 byte) { row.push_back(byte); };
+
+    for (u32 y = 0; y < vm.yres; y++, fb += vm.stride) {
+        if (!needs_conv) {
+            m_zlib->write(zdata, fb, vm.xres * vm.bpp);
+        } else {
+            row.clear();
+            for (u32 x = 0; x < vm.xres; x++) {
+                u32 pixel = vnc_read_pixel(x, 0, fb, vm);
+                pixel = vnc_convert_pixel(pixel, m_native, m_client);
+                vnc_emit_pixel(pixel, m_client, emit);
+            }
+
+            m_zlib->write(zdata, row.data(), row.size());
+        }
+    }
+
+    m_zlib->sync(zdata);
+
+    send<u32>(zdata.size());
+    send(zdata);
+}
+
+void vnc::send_framebuffer_zrle() {
+    const videomode& vm = mode();
+    const vnc_cpixel cpx = vnc_cpixel_from_format(m_client);
+    const bool conv = m_client != m_native;
+    const u8* fb = framebuffer();
+
+    u32 pixels[64 * 64];
+
+    if (!m_zrle)
+        m_zrle = new vnc_deflater();
+
+    vector<u8> tile;
+    vector<u8> zdata;
+
+    for (u32 y = 0; y < vm.yres; y += 64) {
+        for (u32 x = 0; x < vm.xres; x += 64) {
+            u32 w = min(64u, vm.xres - x);
+            u32 h = min(64u, vm.yres - y);
+
+            u32* dest = pixels;
+            for (u32 j = 0; j < h; j++) {
+                for (u32 i = 0; i < w; i++) {
+                    u32 pixel = vnc_read_pixel(x + i, y + j, fb, vm);
+                    if (conv)
+                        pixel = vnc_convert_pixel(pixel, m_native, m_client);
+                    *dest++ = pixel & cpx.mask;
+                }
+            }
+
+            tile.clear();
+            vnc_encode_zrle(tile, pixels, w, h, cpx);
+            m_zrle->write(zdata, tile.data(), tile.size());
+        }
+    }
+
+    m_zrle->sync(zdata);
+
+    send<u32>(zdata.size());
+    send(zdata);
+}
+
+#endif
+
 void vnc::send_framebuffer(i32 encoding) {
     const videomode& vm = mode();
     send<u8>(VNC_FRAMEBUFFER_UPDATE);
@@ -615,6 +953,14 @@ void vnc::send_framebuffer(i32 encoding) {
     case VNC_ENC_HEXTILE:
         send_framebuffer_hextile();
         break;
+#ifdef HAVE_ZLIB
+    case VNC_ENC_ZLIB:
+        send_framebuffer_zlib();
+        break;
+    case VNC_ENC_ZRLE:
+        send_framebuffer_zrle();
+        break;
+#endif
     case VNC_ENC_DESKTOP_SIZE:
         break;
     default:
@@ -625,6 +971,18 @@ void vnc::send_framebuffer(i32 encoding) {
 }
 
 void vnc::handshake() {
+    // unsent data, encodings and compression state of the previous client
+    // must never carry over to the next one
+    m_buffer.clear();
+    m_encoding = VNC_ENC_RAW;
+
+#ifdef HAVE_ZLIB
+    delete m_zlib;
+    delete m_zrle;
+    m_zlib = nullptr;
+    m_zrle = nullptr;
+#endif
+
     // protocol handshake
     char proto[13]{};
     string rfb_3_8 = "RFB 003.008\n";
@@ -680,6 +1038,9 @@ void vnc::handshake() {
 }
 
 void vnc::handle_set_encodings(const vector<i32>& encodings) {
+    // raw must always be supported, even if the client does not mention it
+    m_encoding = VNC_ENC_RAW;
+
     // encodings come in the form of preferred to least preferred
     for (auto it = encodings.rbegin(); it != encodings.rend(); it++) {
         switch (*it) {
@@ -691,6 +1052,16 @@ void vnc::handle_set_encodings(const vector<i32>& encodings) {
             log_debug("hextile encoding is supported");
             m_encoding = VNC_ENC_HEXTILE;
             break;
+#ifdef HAVE_ZLIB
+        case VNC_ENC_ZLIB:
+            log_debug("zlib encoding is supported");
+            m_encoding = VNC_ENC_ZLIB;
+            break;
+        case VNC_ENC_ZRLE:
+            log_debug("zrle encoding is supported");
+            m_encoding = VNC_ENC_ZRLE;
+            break;
+#endif
         case VNC_ENC_CURSOR:
             log_debug("cursor extension is supported");
             break;
@@ -707,6 +1078,17 @@ void vnc::handle_set_encodings(const vector<i32>& encodings) {
 
 void vnc::handle_set_pixel_format(const vnc_pixelformat& fmt) {
     VCML_REPORT_ON(!fmt.truecolor, "palette formats not supported");
+
+    // pixels get shifted by whatever the client asks for, so hang up on
+    // formats that would move color information outside of the pixel
+    if (fmt.bpp != 8 && fmt.bpp != 16 && fmt.bpp != 32)
+        VCML_REPORT("unsupported pixel size: %u bits", fmt.bpp);
+
+    if (!vnc_channel_fits(fmt.rmax, fmt.roff, fmt.bpp) ||
+        !vnc_channel_fits(fmt.gmax, fmt.goff, fmt.bpp) ||
+        !vnc_channel_fits(fmt.bmax, fmt.boff, fmt.bpp)) {
+        VCML_REPORT("colors exceed pixel size of %u bits", fmt.bpp);
+    }
 
     m_client = fmt;
     log_debug("client pixel format");
@@ -890,6 +1272,10 @@ vnc::vnc(u32 no):
     m_needs_resize(false),
     m_buffer(),
     m_socket(1),
+#ifdef HAVE_ZLIB
+    m_zlib(nullptr),
+    m_zrle(nullptr),
+#endif
     m_running(),
     m_mutex(),
     m_thread() {
@@ -905,7 +1291,10 @@ vnc::vnc(u32 no):
 }
 
 vnc::~vnc() {
-    // nothing to do
+#ifdef HAVE_ZLIB
+    delete m_zlib;
+    delete m_zrle;
+#endif
 }
 
 void vnc::init(const videomode& mode, u8* fb) {

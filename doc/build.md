@@ -45,6 +45,7 @@ additional libraries:
 | libusb                 | VCML can expose host USB devices to the virtual environment with the help of libusb. |
 | Lua                    | VCML-based VPs can be configured using Lua scripts. See [here](properties.md#configuration-via-lua-scripting) under section `Configuration via LUA Scripting` for further information. |
 | SDL2                   | With SDL2, VCML can create a window that displays graphical output of a Virtual Platform. |
+| zlib                   | With zlib, the VNC server of VCML can compress the graphical output it sends to its clients using the ZRLE and Zlib encodings. |
 
 ## Easy Build
 VCML provides CMake presets that configure, build and install VCML and its dependencies
@@ -132,7 +133,7 @@ give guidance on how this can be done.
    Optional dependencies are automatically enabled if found by `cmake` on the
    host build system. To disable their use, `-DVCML_USE_<FEATURE>=OFF` can be passed
    to `cmake` during configuration, where `<FEATURE>` is one of `SDL2`, `SLIRP`, `TAP`,
-   `LUA`, `SOCKETCAN` or `USB`. More information about the dependencies of VCML
+   `LUA`, `SOCKETCAN`, `USB` or `ZLIB`. More information about the dependencies of VCML
    can be found in the [corresponding section](#dependencies).
 
    Release and debug build configurations are controlled via the regular
@@ -190,7 +191,7 @@ The package defines the imported targets `vcml` and `vcml-main`. Note that:
   `find_package(vcml)`.
 - LibMWR and SystemC are not part of the installation. They are located via `MWR_HOME`
   and `SYSTEMC_HOME` as usual and LibMWR is built from source.
-- Optional dependencies that VCML was built with (SDL2, libslirp, Lua, libusb) must also
+- Optional dependencies that VCML was built with (SDL2, libslirp, Lua, libusb, zlib) must also
   be available to the project.
 - The requested version must match the installed version exactly.
 - An installation holds either the release library (`libvcml.a`) or the debug library

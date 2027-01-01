@@ -31,7 +31,7 @@ jobs:
         brew update
         brew install openssl@3 || true
         brew link --overwrite openssl@3
-        brew install lua sdl2 libslirp libusb
+        brew install lua sdl2 libslirp libusb zlib
         echo "CC=clang" >> $GITHUB_ENV
         echo "CXX=clang++" >> $GITHUB_ENV
 

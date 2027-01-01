@@ -54,6 +54,7 @@ enum vnc_encodings : i32 {
     VNC_ENC_COPYRECT = 1,
     VNC_ENC_RRE = 2,
     VNC_ENC_HEXTILE = 5,
+    VNC_ENC_ZLIB = 6,
     VNC_ENC_TRLE = 15,
     VNC_ENC_ZRLE = 16,
     VNC_ENC_CURSOR = -239,
@@ -73,6 +74,8 @@ struct vnc_pixelformat {
     u8 boff;
 };
 
+class vnc_deflater;
+
 class vnc : public backend
 {
 private:
@@ -90,6 +93,11 @@ private:
 
     vector<u8> m_buffer;
     mwr::server_socket m_socket;
+
+#ifdef HAVE_ZLIB
+    vnc_deflater* m_zlib;
+    vnc_deflater* m_zrle;
+#endif
 
     atomic<bool> m_running;
     mutex m_mutex;
@@ -115,6 +123,10 @@ private:
     void send_framebuffer_hextile(u32 x, u32 y, u32 w, u32 h,
                                   optional<u32>& bg, optional<u32>& fg);
     void send_framebuffer_hextile();
+#ifdef HAVE_ZLIB
+    void send_framebuffer_zlib();
+    void send_framebuffer_zrle();
+#endif
     void send_framebuffer(i32 encoding);
 
     void handshake();

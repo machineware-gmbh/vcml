@@ -58,6 +58,11 @@ if(NOT TARGET vcml)
         target_link_libraries(vcml INTERFACE ${LIBUSB_LIBRARIES})
     endif()
 
+    if("@ZLIB_FOUND@")
+        find_package(ZLIB REQUIRED)
+        target_link_libraries(vcml INTERFACE ${ZLIB_LIBRARIES})
+    endif()
+
     if("@VCML_COVERAGE@")
         target_compile_options(vcml INTERFACE --coverage)
         target_link_libraries(vcml INTERFACE -lgcov)

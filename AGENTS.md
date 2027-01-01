@@ -112,10 +112,10 @@ Projects that build on VCML work the same way.
   automatically.
 - Optional features are built when their libraries are found: SDL2
   (display), libslirp and TAP (Ethernet), libusb (host USB), Lua
-  (scripting) and SocketCAN. TAP and SocketCAN are Linux-only. The
+  (scripting), zlib (VNC compression) and SocketCAN. TAP and SocketCAN are Linux-only. The
   environment variables `LIBSLIRP_HOME` and `LIBUSB_HOME` can point to
   custom install prefixes. Disable a feature with `-DVCML_USE_<FEATURE>=OFF`
-  for `SDL2`, `SLIRP`, `TAP`, `LUA`, `SOCKETCAN` or `USB`.
+  for `SDL2`, `SLIRP`, `TAP`, `LUA`, `SOCKETCAN`, `USB` or `ZLIB`.
 
 ## Build and test
 

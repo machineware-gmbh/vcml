@@ -48,7 +48,7 @@ jobs:
     - name: Setup Dependencies
       run: |
         sudo apt-get update -y -qq
-        sudo apt-get install libelf-dev libsdl2-dev liblua5.3-dev libslirp-dev libusb-1.0-0-dev ninja-build
+        sudo apt-get install libelf-dev libsdl2-dev liblua5.3-dev libslirp-dev libusb-1.0-0-dev zlib1g-dev ninja-build
 
     - name: Restore SystemC cache
       id: cache-systemc

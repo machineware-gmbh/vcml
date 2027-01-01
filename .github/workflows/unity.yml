@@ -23,7 +23,7 @@ jobs:
     - name: Setup Dependencies
       run: |
         sudo apt-get update -y -qq
-        sudo apt-get install libelf-dev libsdl2-dev liblua5.3-dev libslirp-dev libusb-1.0-0-dev ninja-build
+        sudo apt-get install libelf-dev libsdl2-dev liblua5.3-dev libslirp-dev libusb-1.0-0-dev zlib1g-dev ninja-build
 
     - name: Configure
       run: cmake -G Ninja -B BUILD -DCMAKE_BUILD_TYPE=${{env.BUILD_TYPE}} -DVCML_BUILD_TESTS=ON -DVCML_UNITY_BUILD=ON -DSYSTEMC_UNITY_BUILD=ON
@@ -66,7 +66,7 @@ jobs:
         key: vcml-vcpkg-windows
 
     - name: Install dependencies
-      run: vcpkg install sdl2 lua libusb libslirp
+      run: vcpkg install sdl2 lua libusb libslirp zlib
 
     - name: Configure
       run: cmake -B BUILD -DCMAKE_BUILD_TYPE=${{env.BUILD_TYPE}} -DVCML_BUILD_TESTS=ON -DVCML_UNITY_BUILD=ON -DSYSTEMC_UNITY_BUILD=ON -DCMAKE_TOOLCHAIN_FILE="$env:VCPKG_INSTALLATION_ROOT/scripts/buildsystems/vcpkg.cmake" -DX_VCPKG_APPLOCAL_DEPS_SERIALIZED=ON
